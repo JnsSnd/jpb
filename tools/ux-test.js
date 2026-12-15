@@ -126,6 +126,54 @@ async function compareToBaseline(kind, pages, limit = 0.01) {
 // ───────────── phase assertions (added as phases progress) ─────────────
 // Each receives the helper bag H and may open its own contexts/pages.
 const ASSERT = {};
+const bannerState = page => page.evaluate(() => { const b = document.querySelector('#backupBanner .backup-banner'); return b && b.offsetParent ? b.innerText : null; });
+
+ASSERT.phase1 = async H => {
+  const ctx = await H.newContext('phone');
+  const page = await H.newPage(ctx);
+  await H.go(page, 'dashboard');
+  let txt = await bannerState(page);
+  H.check('P1 banner visible with data and no backup', txt && /haven't backed up yet/.test(txt), txt || 'hidden');
+  await page.evaluate(() => { localStorage.setItem('jns_last_backup', getNow().toISOString()); renderDashboard(); });
+  H.check('P1 banner hidden after backup today', (await bannerState(page)) === null);
+  await page.evaluate(() => { localStorage.setItem('jns_last_backup', new Date(getNow() - 8 * 864e5).toISOString()); renderDashboard(); });
+  txt = await bannerState(page);
+  H.check('P1 banner shows "8 days ago"', txt && txt.includes('8 days ago'), txt || 'hidden');
+  await page.click('#backupBanner button:has-text("Later")');
+  H.check('P1 "Later" hides banner', (await bannerState(page)) === null);
+  await page.reload({ waitUntil: 'load' }); await H.settle(page);
+  H.check('P1 banner still hidden after reload (snoozed)', (await bannerState(page)) === null);
+  const persisted = await page.evaluate(() => localStorage.getItem('jns_backup_snooze'));
+  H.check('P1 snooze stored ~24h ahead', Math.abs(Number(persisted) - (H.FIXED_TIME.getTime() + 864e5)) < 5000, persisted);
+
+  // exportData fallback → download (force no Web Share API so the fallback path is exercised)
+  await page.evaluate(() => { localStorage.removeItem('jns_last_backup'); Object.defineProperty(navigator, 'canShare', { value: undefined, configurable: true }); });
+  const [dl] = await Promise.all([page.waitForEvent('download', { timeout: 5000 }), page.evaluate(() => exportData())]);
+  H.check('P1 exportData falls back to a download', !!dl, dl && dl.suggestedFilename());
+  H.check('P1 backup file name has local date', dl && dl.suggestedFilename() === 'jns-budget-backup-2026-12-15.json', dl && dl.suggestedFilename());
+  const dlPath = dl && await dl.path(); const body = dlPath ? JSON.parse(require('fs').readFileSync(dlPath, 'utf8')) : {};
+  H.check('P1 backup JSON contains all transactions', Array.isArray(body.transactions) && body.transactions.length === 20, body.transactions && body.transactions.length);
+  H.check('P1 jns_last_backup set after download', !!(await page.evaluate(() => localStorage.getItem('jns_last_backup'))));
+
+  // Share path (stubbed): success saves timestamp; AbortError saves nothing and shows no error toast
+  await page.evaluate(() => { localStorage.removeItem('jns_last_backup'); Object.defineProperty(navigator, 'canShare', { value: () => true, configurable: true }); Object.defineProperty(navigator, 'share', { value: async () => {}, configurable: true }); });
+  await page.evaluate(() => exportData());
+  H.check('P1 share success sets jns_last_backup', !!(await page.evaluate(() => localStorage.getItem('jns_last_backup'))));
+  await page.evaluate(() => { localStorage.removeItem('jns_last_backup'); document.getElementById('toast').classList.remove('show'); Object.defineProperty(navigator, 'share', { value: async () => { throw new DOMException('cancel', 'AbortError'); }, configurable: true }); });
+  await page.evaluate(() => exportData());
+  const afterAbort = await page.evaluate(() => ({ t: localStorage.getItem('jns_last_backup'), toast: document.getElementById('toast').classList.contains('show') }));
+  H.check('P1 share cancel (AbortError) saves nothing, no toast', afterAbort.t === null && !afterAbort.toast, JSON.stringify(afterAbort));
+
+  // Settings shows last backup line
+  await page.evaluate(() => markBackupDone(true)); await H.go(page, 'settings');
+  const info = await page.evaluate(() => document.getElementById('lastBackupInfo').innerText);
+  H.check('P1 settings shows "Last backup: <date>"', /Last backup: Dec 15, 2026/.test(info), info);
+  H.reportErrors(page, 'P1 phone');
+  await ctx.close();
+
+  // Desktop pages other than dashboard unchanged (dashboard may differ by the banner)
+  await H.compareToBaseline('desktop', H.PAGES.filter(p => p !== 'dashboard'));
+};
 
 // ───────────── main ─────────────
 (async () => {

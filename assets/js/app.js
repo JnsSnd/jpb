@@ -81,6 +81,10 @@ function fmt(n){const sym=S.currency.symbol;const v=Number(n).toLocaleString(S.c
 function getCat(id){return S.categories.find(c=>c.id===id)||{name:'Unknown',color:'#94A3B8',icon:'bi-question'}}
 function sortedCats(){return[...S.categories].sort((a,b)=>a.name.localeCompare(b.name))}
 function catIcon(cat,size=14){return`<i class="bi ${cat.icon}" style="color:${cat.color};font-size:${size}px"></i>`}
+// Escape user-entered text before putting it in HTML template strings
+function esc(s){return String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]))}
+// Local calendar date as YYYY-MM-DD (toISOString() is UTC and gives yesterday before 8am in PH)
+function ymd(d){d=d||getNow();return d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0')+'-'+String(d.getDate()).padStart(2,'0')}
 
 function toast(msg,type='info'){
   const t=document.getElementById('toast');
@@ -625,6 +629,7 @@ function getDashLabel(){
 let pieInst=null;
 function renderDashboard(){
   initDashFilters();
+  renderBackupBanner();
   renderCutoffBadge();
   document.getElementById('dashPeriodLabel').textContent=getDashLabel();
   const txs=getDashTxs();
@@ -1410,6 +1415,7 @@ function renderSettings(){
   updateNeedsWantsPanelDesc();
   renderCutoffSettingsPanel();
   renderRolloverPanel();
+  renderBackupStatus();
 }
 function renderRolloverPanel(){
   const autoEl=document.getElementById('rolloverAutoCheck');
@@ -1735,10 +1741,55 @@ function resetBudgetRule(){
 // ════════════════════════════════
 //  DATA MANAGEMENT
 // ════════════════════════════════
-function exportData(){
+// Backup: iPhone Share sheet (Save to Files / iCloud / Messenger) when available, else a download
+async function exportData(){
+  const json=JSON.stringify(S,null,2);
+  const name='jns-budget-backup-'+ymd()+'.json';
+  let file=null;
+  try{file=new File([json],name,{type:'application/json'});}catch(e){}
+  if(file&&navigator.canShare&&navigator.canShare({files:[file]})){
+    try{await navigator.share({files:[file],title:'JNS Budget backup'});markBackupDone();return;}
+    catch(e){if(e&&e.name==='AbortError')return;} // user cancelled: save nothing, no error
+  }
   const a=document.createElement('a');
-  a.href='data:application/json;charset=utf-8,'+encodeURIComponent(JSON.stringify(S,null,2));
-  a.download='jns-budget-backup.json';a.click();toast('Backup exported','success');
+  a.href='data:application/json;charset=utf-8,'+encodeURIComponent(json);
+  a.download=name;a.click();
+  markBackupDone();
+}
+function markBackupDone(silent){
+  localStorage.setItem('jns_last_backup',getNow().toISOString());
+  if(!silent)toast('Backup saved','success');
+  renderBackupBanner();renderBackupStatus();
+}
+function backupAgeDays(){
+  const t=localStorage.getItem('jns_last_backup');if(!t)return null;
+  const d=new Date(t);if(isNaN(d))return null;
+  return Math.max(0,Math.floor((getNow()-d)/864e5));
+}
+function renderBackupBanner(){
+  const el=document.getElementById('backupBanner');if(!el)return;
+  const age=backupAgeDays();
+  const snooze=parseInt(localStorage.getItem('jns_backup_snooze')||'0',10);
+  const show=S.transactions.length>0&&(age===null||age>7)&&!(snooze>getNow().getTime());
+  if(!show){el.innerHTML='';return;}
+  const msg=age===null?"You haven't backed up yet":`Last backup: ${age} day${age===1?'':'s'} ago`;
+  el.innerHTML=`<div class="backup-banner">
+    <i class="bi bi-shield-exclamation backup-banner-icon"></i>
+    <div class="backup-banner-text"><strong>Back up your data</strong><span>${msg}</span></div>
+    <div class="backup-banner-actions">
+      <button class="btn btn-primary btn-sm" onclick="exportData()">Back up now</button>
+      <button class="btn btn-ghost btn-sm" onclick="snoozeBackupReminder()">Later</button>
+    </div>
+  </div>`;
+}
+function snoozeBackupReminder(){
+  localStorage.setItem('jns_backup_snooze',String(getNow().getTime()+864e5));
+  renderBackupBanner();
+}
+function renderBackupStatus(){
+  const el=document.getElementById('lastBackupInfo');if(!el)return;
+  const t=localStorage.getItem('jns_last_backup');const d=t?new Date(t):null;
+  el.innerHTML=`<i class="bi bi-clock-history"></i> Last backup: <strong>${d&&!isNaN(d)?d.toLocaleString('en-US',{month:'short',day:'numeric',year:'numeric',hour:'numeric',minute:'2-digit'}):'Never'}</strong>`;
 }
 function importData(e){
   const file=e.target.files[0];if(!file)return;
@@ -1853,6 +1904,7 @@ async function gdriveSyncNow(){
       const now=new Date().toLocaleString();
       document.getElementById('gdriveSyncLog').innerHTML=`<i class="bi bi-check-circle" style="color:var(--green)"></i> Last synced: ${now}`;
       toast('Synced to Google Drive!','success');
+      markBackupDone(true);
       btn.disabled=false;btn.innerHTML='<i class="bi bi-cloud-arrow-up"></i> Sync Now';
       return;
     }
@@ -1861,6 +1913,7 @@ async function gdriveSyncNow(){
     const now=new Date().toLocaleString();
     document.getElementById('gdriveSyncLog').innerHTML=`<i class="bi bi-check-circle" style="color:var(--green)"></i> Last synced: ${now}`;
     toast('Synced to Google Drive!','success');
+    markBackupDone(true);
   }catch(e){
     toast('Sync failed: '+e.message,'error');
     document.getElementById('gdriveSyncLog').innerHTML=`<i class="bi bi-x-circle" style="color:var(--red)"></i> Sync failed: ${e.message}`;
@@ -2011,6 +2064,10 @@ function closeRolloverModal(){
 // ════════════════════════════════
 //  INIT
 // ════════════════════════════════
+// Ask the browser to keep our storage (helps stop iOS from evicting data). Console only.
+if(navigator.storage&&navigator.storage.persist){
+  navigator.storage.persist().then(r=>console.log('Persistent storage:',r)).catch(()=>{});
+}
 applyDark();
 initDashFilters();
 renderDashboard();
