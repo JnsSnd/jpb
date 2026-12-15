@@ -629,41 +629,48 @@
 
 <!-- ═══ TRANSACTION MODAL ═══ -->
 <div class="modal-overlay" id="txModal">
-  <div class="modal">
+  <div class="modal tx-modal" id="txModalBox" data-type="expense">
     <div class="modal-header">
       <h3 id="txModalTitle">Add Transaction</h3>
       <button class="modal-close" onclick="closeTxModal()"><i class="bi bi-x-lg"></i></button>
     </div>
-    <div class="form-row">
-      <div class="form-group">
-        <label class="form-label">Type</label>
-        <select class="form-control" id="txType">
-          <option value="expense">Expense</option>
-          <option value="income">Income</option>
-        </select>
-      </div>
-      <div class="form-group">
-        <label class="form-label">Amount</label>
-        <input class="form-control" type="number" id="txAmount" placeholder="0.00" min="0" step="0.01" inputmode="decimal" pattern="[0-9]*"/>
+    <!-- Type: segmented toggle; the hidden #txType select stays the source saveTx() reads -->
+    <div class="seg-toggle" id="txTypeToggle" role="tablist">
+      <button type="button" class="seg seg-expense active" data-type="expense" onclick="setTxType('expense')"><i class="bi bi-arrow-up-circle"></i> Expense</button>
+      <button type="button" class="seg seg-income" data-type="income" onclick="setTxType('income')"><i class="bi bi-arrow-down-circle"></i> Income</button>
+    </div>
+    <select id="txType" style="display:none" aria-hidden="true" tabindex="-1">
+      <option value="expense">Expense</option>
+      <option value="income">Income</option>
+    </select>
+    <div class="form-group">
+      <label class="form-label" for="txAmount">Amount</label>
+      <div class="amount-input-wrap">
+        <span class="amount-cur" id="txAmountCur">₱</span>
+        <input class="form-control amount-input" type="number" id="txAmount" placeholder="0.00" min="0" step="0.01" inputmode="decimal" enterkeyhint="done" autocomplete="off"/>
       </div>
     </div>
     <div class="form-group">
-      <label class="form-label">Description</label>
-      <input class="form-control" type="text" id="txDesc" placeholder="e.g. Grocery shopping"/>
+      <label class="form-label">Category</label>
+      <div class="cat-chips" id="txCatChips"></div>
+      <select id="txCat" style="display:none" aria-hidden="true" tabindex="-1"></select>
     </div>
-    <div class="form-row">
-      <div class="form-group">
-        <label class="form-label">Category</label>
-        <select class="form-control" id="txCat"></select>
-      </div>
-      <div class="form-group">
-        <label class="form-label">Date</label>
+    <div class="form-group">
+      <label class="form-label" for="txDate">Date</label>
+      <div class="date-row">
         <input class="form-control" type="date" id="txDate"/>
+        <button type="button" class="date-chip" id="txDateToday" onclick="setTxDateOffset(0)">Today</button>
+        <button type="button" class="date-chip" id="txDateYesterday" onclick="setTxDateOffset(1)">Yesterday</button>
       </div>
+    </div>
+    <div class="form-group mb-0">
+      <label class="form-label" for="txDesc">Description <span class="form-optional">optional</span></label>
+      <input class="form-control" type="text" id="txDesc" placeholder="Defaults to the category name" enterkeyhint="done"/>
     </div>
     <div class="modal-footer">
       <button class="btn btn-ghost" onclick="closeTxModal()">Cancel</button>
-      <button class="btn btn-primary" onclick="saveTx()"><i class="bi bi-check-lg"></i> Save</button>
+      <button class="btn btn-ghost" id="txSaveAnother" onclick="saveTx(true)"><i class="bi bi-plus-lg"></i> Save &amp; add another</button>
+      <button class="btn btn-primary" id="txSaveBtn" onclick="saveTx()"><i class="bi bi-check-lg"></i> Save</button>
     </div>
   </div>
 </div>

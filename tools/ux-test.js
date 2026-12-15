@@ -303,6 +303,91 @@ ASSERT.phase4 = async H => {
   await dctx.close();
 };
 
+const catIdByName = (page, n) => page.evaluate(n => S.categories.find(c => c.name === n).id, n);
+const noWarnRule = page => page.evaluate(() => { S.budgetRule = { needs: 0, wants: 100, savings: 0 }; persist(); }); // Wants budget large enough → no warning
+ASSERT.phase5 = async H => {
+  const ctx = await H.newContext('phone');
+  const page = await H.newPage(ctx);
+  await noWarnRule(page);
+  const n0 = await page.evaluate(() => S.transactions.length);
+  const transport = await catIdByName(page, 'Transport'), food = await catIdByName(page, 'Food & Dining');
+
+  // 1) ➕ → amount focused → 150 → tap chip → Save
+  await page.tap('#tabAddBtn');
+  H.check('P5 amount field focused when the modal opens', await page.evaluate(() => document.activeElement && document.activeElement.id === 'txAmount'));
+  const hidden = await page.evaluate(() => ({ type: getComputedStyle(document.getElementById('txType')).display, cat: getComputedStyle(document.getElementById('txCat')).display, chips: document.querySelectorAll('#txCatChips .cat-chip').length, todayActive: document.getElementById('txDateToday').classList.contains('active') }));
+  H.check('P5 selects hidden, chips rendered, Today chip active', hidden.type === 'none' && hidden.cat === 'none' && hidden.chips > 5 && hidden.todayActive, JSON.stringify(hidden));
+  const order = await page.evaluate(() => [...document.querySelectorAll('#txCatChips .cat-chip')].slice(0, 2).map(c => c.innerText.trim()));
+  H.check('P5 chips sorted by usage (expense: Transport ×5, Food & Dining ×4 first)', order[0] === 'Transport' && order[1] === 'Food & Dining', order.join(', '));
+  await page.keyboard.type('150');
+  await page.tap(`#txCatChips .cat-chip[data-cat="${transport}"]`);
+  await page.tap('#txSaveBtn'); await H.settle(page, 300);
+  const t1 = await page.evaluate(() => ({ n: S.transactions.length, last: S.transactions[S.transactions.length - 1], open: document.getElementById('txModal').classList.contains('open') }));
+  H.check('P5 quick add saved 1 tx (150, today, desc=category, expense)', t1.n === n0 + 1 && t1.last.amount === 150 && t1.last.date === '2026-12-15' && t1.last.desc === 'Transport' && t1.last.type === 'expense' && t1.last.catId === transport && !t1.open, JSON.stringify(t1.last));
+
+  // 2) Save & add another ×2
+  await page.tap('#tabAddBtn');
+  H.check('P5 "Save & add another" visible when adding', await page.evaluate(() => getComputedStyle(document.getElementById('txSaveAnother')).display !== 'none'));
+  await page.tap(`#txCatChips .cat-chip[data-cat="${food}"]`);
+  await page.fill('#txAmount', '50'); await page.tap('#txSaveAnother'); await page.waitForTimeout(200);
+  await page.fill('#txAmount', '60'); await page.tap('#txSaveAnother'); await page.waitForTimeout(200);
+  const t2 = await page.evaluate(() => ({ n: S.transactions.length, open: document.getElementById('txModal').classList.contains('open'), amt: document.getElementById('txAmount').value, focus: document.activeElement.id, cat: document.getElementById('txCat').value, chipSel: document.querySelector('#txCatChips .cat-chip.selected')?.dataset.cat, last2: S.transactions.slice(-2).map(t => t.amount + '/' + t.desc), toast: document.getElementById('toast').innerText.trim() }));
+  H.check('P5 add-another ×2 → 2 txs, modal open, amount empty+focused, category kept', t2.n === n0 + 3 && t2.open && t2.amt === '' && t2.focus === 'txAmount' && t2.cat === food && t2.chipSel === food && t2.last2.join() === '50/Food & Dining,60/Food & Dining', JSON.stringify(t2));
+  H.check('P5 add-another shows "Saved" toast', t2.toast === 'Saved', t2.toast);
+  await page.evaluate(() => closeTxModal());
+
+  // 3) Edit pre-fills toggle, chip, date; add-another hidden
+  const inc = await page.evaluate(() => S.transactions.find(t => t.desc === 'Freelance logo design'));
+  await page.evaluate(id => openTxModal(id), inc.id);
+  const ed = await page.evaluate(() => ({ seg: document.querySelector('#txTypeToggle .seg.active').dataset.type, chip: document.querySelector('#txCatChips .cat-chip.selected')?.dataset.cat, date: document.getElementById('txDate').value, yest: document.getElementById('txDateYesterday').classList.contains('active'), another: getComputedStyle(document.getElementById('txSaveAnother')).display, amt: document.getElementById('txAmount').value, focus: document.activeElement.id }));
+  H.check('P5 edit pre-fills Income toggle, Salary chip, date + Yesterday chip', ed.seg === 'income' && ed.chip === inc.catId && ed.date === inc.date && ed.yest && ed.amt === '2500', JSON.stringify(ed));
+  H.check('P5 edit hides "Save & add another" and does not pop the keyboard', ed.another === 'none' && ed.focus !== 'txAmount', JSON.stringify(ed));
+  await page.tap('#txSaveBtn'); await H.settle(page, 200);
+  H.check('P5 saving an edit keeps the count and updates in place', await page.evaluate(n => S.transactions.length === n, n0 + 3));
+  // toggle → income switches default category to Salary
+  await page.tap('#tabAddBtn'); await page.tap('#txTypeToggle .seg-income');
+  H.check('P5 switching to Income preselects Salary', await page.evaluate(() => getCat(document.getElementById('txCat').value).name === 'Salary' && document.getElementById('txModalBox').dataset.type === 'income'));
+  await page.tap('#txDateYesterday');
+  H.check('P5 Yesterday chip sets the date', await page.evaluate(() => document.getElementById('txDate').value === '2026-12-14' && document.getElementById('txDateYesterday').classList.contains('active') && !document.getElementById('txDateToday').classList.contains('active')));
+  await page.tap('#txSaveBtn'); await page.waitForTimeout(200);
+  H.check('P5 empty amount is rejected (only amount + date required)', await page.evaluate(n => S.transactions.length === n && document.getElementById('txModal').classList.contains('open'), n0 + 3));
+  await page.evaluate(() => closeTxModal());
+
+  // 4) Wants-budget warning: Proceed, and Save & add another → Proceed
+  await page.evaluate(() => { S.budgetRule = { needs: 90, wants: 5, savings: 5 }; persist(); });
+  await page.tap('#tabAddBtn'); await page.fill('#txAmount', '100'); await page.tap(`#txCatChips .cat-chip[data-cat="${transport}"]`);
+  await page.tap('#txSaveBtn'); await page.waitForTimeout(250);
+  H.check('P5 warning modal appears over budget', await page.evaluate(() => document.getElementById('warnBudgetModal').classList.contains('open')));
+  await page.click('#warnBudgetModal button:has-text("Proceed")'); await page.waitForTimeout(250);
+  const w1 = await page.evaluate(() => ({ n: S.transactions.length, last: S.transactions[S.transactions.length - 1], open: document.getElementById('txModal').classList.contains('open') }));
+  H.check('P5 Proceed saves and closes the form', w1.n === n0 + 4 && w1.last.amount === 100 && !w1.open, JSON.stringify({ n: w1.n, a: w1.last.amount, open: w1.open }));
+  await page.tap('#tabAddBtn'); await page.fill('#txAmount', '70'); await page.tap(`#txCatChips .cat-chip[data-cat="${food}"]`);
+  await page.tap('#txSaveAnother'); await page.waitForTimeout(250);
+  await page.click('#warnBudgetModal button:has-text("Proceed")'); await page.waitForTimeout(250);
+  const w2 = await page.evaluate(() => ({ n: S.transactions.length, last: S.transactions[S.transactions.length - 1], open: document.getElementById('txModal').classList.contains('open'), amt: document.getElementById('txAmount').value, focus: document.activeElement.id, cat: document.getElementById('txCat').value }));
+  H.check('P5 add-another → Proceed saves, keeps form open & reset', w2.n === n0 + 5 && w2.last.amount === 70 && w2.open && w2.amt === '' && w2.focus === 'txAmount' && w2.cat === food, JSON.stringify({ n: w2.n, a: w2.last.amount, open: w2.open, amt: w2.amt, focus: w2.focus }));
+  await page.evaluate(() => closeTxModal());
+  await page.tap('#tabAddBtn'); await page.fill('#txAmount', '80');
+  await page.tap('#txSaveBtn'); await page.waitForTimeout(250);
+  await page.click('#warnBudgetModal button:has-text("Cancel")'); await page.waitForTimeout(200);
+  H.check('P5 warning Cancel saves nothing', await page.evaluate(n => S.transactions.length === n, n0 + 5));
+  await page.evaluate(() => closeTxModal());
+  await page.tap('#tabAddBtn'); await H.settle(page, 300); await H.shot(page, 'quick-add');
+  const chipVis = await page.evaluate(() => { const el = document.getElementById('txCatChips'), s = el.querySelector('.selected'); const a = el.getBoundingClientRect(), b = s.getBoundingClientRect(); return { inView: b.left >= a.left - 1 && b.right <= a.right + 1, sel: s.innerText.trim() }; });
+  H.check('P5 preselected chip is scrolled into view on reopen', chipVis.inView, JSON.stringify(chipVis));
+  await page.evaluate(() => closeTxModal());
+  H.reportErrors(page, 'P5 phone');
+  await ctx.close();
+
+  // Desktop: form fits the 460px modal
+  const dctx = await H.newContext('desktop'); const dpage = await H.newPage(dctx);
+  await dpage.click('#topbarAddBtn'); await H.settle(dpage, 300);
+  const fit = await dpage.evaluate(() => { const m = document.getElementById('txModalBox'); return { w: m.getBoundingClientRect().width, sw: m.scrollWidth, cw: m.clientWidth, h: m.getBoundingClientRect().height }; });
+  H.check('P5 desktop form fits the 460px modal (no horizontal overflow)', fit.w <= 460 && fit.sw <= fit.cw, JSON.stringify(fit));
+  H.reportErrors(dpage, 'P5 desktop');
+  await dctx.close();
+};
+
 // ───────────── main ─────────────
 (async () => {
   await startServer();

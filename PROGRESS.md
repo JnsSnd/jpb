@@ -135,3 +135,14 @@ Started: 2026-12-15 10:22:10 +0800
 - ≤640px: cards shown, `<table>` hidden. `#txEmpty` stays visible (only the table element is hidden). Desktop unchanged (0.000% vs baseline).
 - Security: descriptions and category names are escaped in the cards **and in the existing table** (previously raw `${t.desc}`; no visual change).
 - Tests: scrollWidth 390 (no horizontal scroll). Today/Yesterday/"Sat, Dec 12" headers. 20 cards = 20 table rows. Today net −₱293.00. Search "jeep" → 3 cards. No-match → empty state. Tapping a card opens the edit modal for that tx. `<img onerror>` description renders as text (no injection).
+
+## Phase 5 — Quick-entry form: PASS (79/79 cumulative)
+- Type: Expense | Income segmented toggle (red / green tint); hidden `#txType` kept in sync, so `saveTx()` reads it unchanged.
+- Amount: large 28px field with the currency symbol, colored by type. Focused **synchronously** inside `openTxModal()` when adding (keyboard appears during the tap). Not focused when editing, so tapping a card doesn't pop the keyboard over the details. Removed `pattern="[0-9]*"`, which on iOS can force the digits-only keypad with no decimal point; `inputmode="decimal"` kept.
+- Category: horizontally scrolling chips (icon bubble + name), hidden `#txCat` kept in sync. **Ordering note:** sorted by usage *for the current type*, then overall, then by name. Otherwise income-heavy categories like Salary would lead the expense form. Expense preselects the most-used expense category; income still preselects Salary (old behavior). The selected chip has an accent outline and is scrolled into view.
+- Date: Today / Yesterday chips (from `getNow()`, local date), highlighted when they match. **Default date now uses the local date** (`ymd()`); the old `toISOString()` gave yesterday's date before 8am in PH.
+- Description optional → category name. `saveTx()` now requires only amount + date.
+- **Save & add another** (adding only): saves, keeps the modal open, clears amount + description, keeps type/category/date, refocuses amount, toast "Saved". It also works through the Wants-budget warning (`addAnother` flag is carried in `_pendingTxData` to `proceedAnyway()` → `commitSaveTx()`). Enter in amount/description saves.
+- Fixes found by the tests: (1) `closeTxModal()` now blurs the focused input, so the iOS keyboard doesn't stay attached to a hidden field. (2) chip auto-scroll ran while the modal was still `display:none`, so it now runs after the modal opens.
+- Phone footer: full-width Save on top, Cancel + Save & add another below. Desktop: same form inside the 460px modal (no overflow).
+- Tests: quick add (150 + chip → 1 tx, today, desc "Transport", expense). Add-another ×2 (2 txs, modal open, amount empty + focused, category kept, toast "Saved"). Edit pre-fills toggle/chip/date with add-another hidden. Income toggle → Salary. Yesterday chip. Empty amount rejected. Budget warning: Proceed / add-another → Proceed / Cancel all correct. No errors.

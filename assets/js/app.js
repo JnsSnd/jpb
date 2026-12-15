@@ -717,31 +717,92 @@ let editTxId=null;
 function openTxModal(id){
   editTxId=id||null;
   const tx=id?S.transactions.find(t=>t.id===id):null;
+  const type=tx?.type||'expense';
   document.getElementById('txModalTitle').textContent=id?'Edit Transaction':'Add Transaction';
-  document.getElementById('txType').value=tx?.type||'expense';
+  document.getElementById('txType').value=type;
   document.getElementById('txAmount').value=tx?.amount||'';
   document.getElementById('txDesc').value=tx?.desc||'';
-  document.getElementById('txDate').value=tx?.date||getNow().toISOString().slice(0,10);
-  populateTxCatSelect(tx?.type||'expense', tx?.catId||null);
+  document.getElementById('txDate').value=tx?.date||ymd();
+  document.getElementById('txAmountCur').textContent=S.currency?.symbol||'₱';
+  document.getElementById('txSaveAnother').style.display=id?'none':'';
+  document.getElementById('txModalBox').classList.toggle('editing',!!id);
+  syncTxTypeToggle(type);
+  populateTxCatSelect(type, tx?.catId||null);
+  syncTxDateChips();
   document.getElementById('txModal').classList.add('open');
+  scrollTxCatChips();
+  // Focus synchronously (still inside the tap) so iOS opens the decimal keypad. Not when editing.
+  if(!id)document.getElementById('txAmount').focus();
+}
+// Categories ordered by how often they're used for this type, then overall, then by name
+function txCatOrder(type){
+  const byType={},all={};
+  S.transactions.forEach(t=>{all[t.catId]=(all[t.catId]||0)+1;if(t.type===type)byType[t.catId]=(byType[t.catId]||0)+1;});
+  return[...S.categories].sort((a,b)=>(byType[b.id]||0)-(byType[a.id]||0)||(all[b.id]||0)-(all[a.id]||0)||a.name.localeCompare(b.name));
 }
 function populateTxCatSelect(type, selectedCatId){
   const sel=document.getElementById('txCat');
-  sel.innerHTML=sortedCats().map(c=>`<option value="${c.id}">${c.name}</option>`).join('');
+  sel.innerHTML=sortedCats().map(c=>`<option value="${esc(c.id)}">${esc(c.name)}</option>`).join('');
   if(selectedCatId){
     sel.value=selectedCatId;
   } else if(type==='income'){
     // Default to Salary category for income
     const salaryCat=S.categories.find(c=>c.name.toLowerCase()==='salary');
     if(salaryCat)sel.value=salaryCat.id;
+  } else {
+    // Expense: preselect the most-used expense category (first chip)
+    const first=txCatOrder(type).find(c=>!c._isRollover);
+    if(first)sel.value=first.id;
   }
+  renderTxCatChips();
+}
+function renderTxCatChips(){
+  const el=document.getElementById('txCatChips');if(!el)return;
+  const type=document.getElementById('txType').value,cur=document.getElementById('txCat').value;
+  el.innerHTML=txCatOrder(type).map(c=>`<button type="button" class="cat-chip${c.id===cur?' selected':''}" data-cat="${esc(c.id)}" onclick="selectTxCat(this.dataset.cat)">
+    <span class="cat-chip-icon" style="background:${esc(catTint(c.color))}"><i class="bi ${esc(c.icon)}" style="color:${esc(c.color)}"></i></span><span>${esc(c.name)}</span></button>`).join('');
+  scrollTxCatChips();
+}
+// Bring the selected chip into view (only works once the modal is displayed)
+function scrollTxCatChips(){
+  const el=document.getElementById('txCatChips');if(!el)return;
+  const s=el.querySelector('.cat-chip.selected');
+  el.scrollLeft=s?Math.max(0,s.offsetLeft-12):0;
+}
+function selectTxCat(id){
+  document.getElementById('txCat').value=id;
+  document.querySelectorAll('#txCatChips .cat-chip').forEach(c=>c.classList.toggle('selected',c.dataset.cat===id));
+}
+function syncTxTypeToggle(type){
+  document.querySelectorAll('#txTypeToggle .seg').forEach(b=>b.classList.toggle('active',b.dataset.type===type));
+  document.getElementById('txModalBox').dataset.type=type;
+}
+function setTxType(type){
+  document.getElementById('txType').value=type;
+  syncTxTypeToggle(type);
+  if(!editTxId)populateTxCatSelect(type,null);else renderTxCatChips();
+}
+function setTxDateOffset(daysBack){
+  const n=getNow();
+  document.getElementById('txDate').value=ymd(new Date(n.getFullYear(),n.getMonth(),n.getDate()-daysBack));
+  syncTxDateChips();
+}
+function syncTxDateChips(){
+  const v=document.getElementById('txDate').value,n=getNow();
+  document.getElementById('txDateToday').classList.toggle('active',v===ymd(n));
+  document.getElementById('txDateYesterday').classList.toggle('active',v===ymd(new Date(n.getFullYear(),n.getMonth(),n.getDate()-1)));
 }
 document.addEventListener('DOMContentLoaded',()=>{
-  document.getElementById('txType').addEventListener('change',function(){
-    if(!editTxId) populateTxCatSelect(this.value, null);
-  });
+  document.getElementById('txType').addEventListener('change',function(){setTxType(this.value)});
+  document.getElementById('txDate').addEventListener('input',syncTxDateChips);
+  document.getElementById('txDate').addEventListener('change',syncTxDateChips);
+  ['txAmount','txDesc'].forEach(id=>document.getElementById(id).addEventListener('keydown',e=>{if(e.key==='Enter'){e.preventDefault();saveTx();}}));
 });
-function closeTxModal(){document.getElementById('txModal').classList.remove('open')}
+function closeTxModal(){
+  const m=document.getElementById('txModal');
+  if(m.contains(document.activeElement))document.activeElement.blur(); // don't leave the keyboard up on a hidden input
+  m.classList.remove('open');
+}
 function getWantsBudgetInfo(date,excludeTxId){
   const d=new Date(date);
   const year=d.getFullYear(),month=d.getMonth();
@@ -760,13 +821,16 @@ function getWantsBudgetInfo(date,excludeTxId){
 }
 
 let _pendingTxData=null;
-function saveTx(){
+function saveTx(addAnother){
+  addAnother=addAnother===true&&!editTxId;
   const type=document.getElementById('txType').value;
   const amount=parseFloat(document.getElementById('txAmount').value);
-  const desc=document.getElementById('txDesc').value.trim();
   const catId=document.getElementById('txCat').value;
   const date=document.getElementById('txDate').value;
-  if(!amount||isNaN(amount)||!desc||!date){toast('Please fill all fields','error');return;}
+  // Only amount and date are required; an empty description becomes the category name
+  const desc=document.getElementById('txDesc').value.trim()||getCat(catId).name;
+  if(!amount||isNaN(amount)||amount<0){toast('Enter an amount','error');document.getElementById('txAmount').focus();return;}
+  if(!date){toast('Pick a date','error');return;}
 
   // Check wants budget warning only for non-savings expense transactions
   if(type==='expense'){
@@ -775,7 +839,7 @@ function saveTx(){
       const budget=getWantsBudgetInfo(date,editTxId||null);
       if(budget.alloc>0&&amount>budget.remaining){
         // Store pending data and show warning modal
-        _pendingTxData={type,amount,desc,catId,date};
+        _pendingTxData={type,amount,desc,catId,date,addAnother};
         const overBy=amount-(budget.remaining>0?budget.remaining:0);
         document.getElementById('warnBudgetMsg').innerHTML=
           `You are about to record an expense of <strong>${fmt(amount)}</strong> which exceeds your available Wants budget for this month.<br><br>`+
@@ -789,21 +853,28 @@ function saveTx(){
       }
     }
   }
-  commitSaveTx({type,amount,desc,catId,date});
+  commitSaveTx({type,amount,desc,catId,date,addAnother});
 }
 
 function commitSaveTx(data){
-  const{type,amount,desc,catId,date}=data||_pendingTxData;
+  const{type,amount,desc,catId,date,addAnother}=data||_pendingTxData;
   if(editTxId){
     const i=S.transactions.findIndex(t=>t.id===editTxId);
     S.transactions[i]={...S.transactions[i],type,amount,desc,catId,date};
     toast('Transaction updated','success');
   } else {
     S.transactions.push({id:uid(),type,amount,desc,catId,date});
-    toast('Transaction added','success');
+    toast(addAnother?'Saved':'Transaction added','success');
   }
   _pendingTxData=null;
-  persist();closeTxModal();renderTransactions();renderDashboard();
+  persist();
+  if(addAnother&&!editTxId){
+    // Keep the modal open: clear amount + description, keep type, category and date
+    document.getElementById('txAmount').value='';
+    document.getElementById('txDesc').value='';
+    document.getElementById('txAmount').focus();
+  } else closeTxModal();
+  renderTransactions();renderDashboard();
 }
 
 function closeWarnBudgetModal(){
@@ -1055,7 +1126,7 @@ function openCalDayModal(dateStr){
 
   document.getElementById('calDayModalTitle').textContent=label;
   document.getElementById('calDayModalBody').innerHTML=summaryHtml+rows;
-  document.getElementById('calDayAddBtn').onclick=()=>{closeCalDayModal();openTxModal();document.getElementById('txDate').value=dateStr;};
+  document.getElementById('calDayAddBtn').onclick=()=>{closeCalDayModal();openTxModal();document.getElementById('txDate').value=dateStr;syncTxDateChips();};
   document.getElementById('calDayModal').classList.add('open');
 }
 function closeCalDayModal(){document.getElementById('calDayModal').classList.remove('open');}
