@@ -122,7 +122,7 @@
             <select class="form-control" style="width:180px;display:none" id="dashFilterCutoff" onchange="_recentPage=0;renderDashboard()"></select>
           </div>
         </div>
-        <div class="grid-4">
+        <div class="grid-4 dash-kpis">
           <div class="card">
             <div class="stat-icon green"><i class="bi bi-arrow-down-circle"></i></div>
             <div class="card-label">Total Income <span class="info-icon" data-tip="All income transactions recorded in the selected period."><i class="bi bi-info-circle-fill"></i></span></div>
@@ -135,13 +135,13 @@
             <div class="stat-number red" id="dashExpense">₱0.00</div>
             <div class="stat-sub">This period</div>
           </div>
-          <div class="card">
+          <div class="card kpi-hero">
             <div class="stat-icon blue"><i class="bi bi-wallet2"></i></div>
             <div class="card-label">Net Balance <span class="info-icon" data-tip="Your remaining money after subtracting all expenses from income. Positive means you're saving; negative means you overspent."><i class="bi bi-info-circle-fill"></i></span></div>
             <div class="stat-number blue" id="dashBalance">₱0.00</div>
             <div class="stat-sub">Income − Expenses</div>
           </div>
-          <div class="card">
+          <div class="card kpi-count">
             <div class="stat-icon yellow"><i class="bi bi-receipt"></i></div>
             <div class="card-label">Transactions <span class="info-icon" data-tip="Total number of income and expense entries recorded in the selected period."><i class="bi bi-info-circle-fill"></i></span></div>
             <div class="stat-number" id="dashTxCount">0</div>

@@ -16,7 +16,8 @@ const path = require('path');
 const { chromium } = require('playwright');
 const sharp = require('sharp');
 
-const ROOT = path.join(__dirname, '..');
+// JNS_ROOT lets the baseline be shot from an older checkout (e.g. a git worktree of the pre-UX code)
+const ROOT = process.env.JNS_ROOT ? path.resolve(process.env.JNS_ROOT) : path.join(__dirname, '..');
 const PORT = 8765;
 const BASE = `http://127.0.0.1:${PORT}/`;
 const URL = BASE + 'index.html';
@@ -71,6 +72,11 @@ async function newContext(kind, opts = {}) {
     serviceWorkers: opts.sw ? 'allow' : 'block', acceptDownloads: true,
   });
   await ctx.route(/accounts\.google\.com|googleapis\.com/, r => r.abort());
+  // Chart.js animates with Date.now(), which is frozen here: turn its animation off so charts actually draw
+  await ctx.addInitScript(() => {
+    Object.defineProperty(window, 'Chart', { configurable: true, get() { return undefined; },
+      set(v) { Object.defineProperty(window, 'Chart', { value: v, writable: true, configurable: true }); try { v.defaults.animation = false; } catch (e) {} } });
+  });
   ctx._kind = kind;
   return ctx;
 }
@@ -513,6 +519,37 @@ ASSERT.phase6 = async H => {
   await sp.evaluate(() => closeTxModal());
   H.reportErrors(sp, 'P6 phone (swipe)');
   await sctx.close();
+};
+
+ASSERT.phase7 = async H => {
+  const ctx = await H.newContext('phone');
+  const page = await H.newPage(ctx); // banner is visible (no backup yet) — worst case
+  await H.go(page, 'dashboard');
+  const m = await page.evaluate(() => {
+    const bar = document.getElementById('tabbar').getBoundingClientRect().height;
+    const b = id => document.getElementById(id).getBoundingClientRect().bottom;
+    const sels = ['dashFilterMode', 'dashFilterYear', 'dashFilterMonth'].map(id => { const e = document.getElementById(id); const r = e.getBoundingClientRect(); return { id, sw: e.scrollWidth, cw: e.clientWidth, w: Math.round(r.width), top: Math.round(r.top), text: e.options[e.selectedIndex].text }; });
+    return { limit: 844 - bar, income: b('dashIncome'), expense: b('dashExpense'), balance: b('dashBalance'), banner: !!document.querySelector('#backupBanner .backup-banner'), sels };
+  });
+  H.check('P7 income/expense/net visible in first viewport (banner showing)', m.banner && Math.max(m.income, m.expense, m.balance) < m.limit, JSON.stringify({ limit: m.limit, i: Math.round(m.income), e: Math.round(m.expense), b: Math.round(m.balance) }));
+  H.check('P7 filter selects on one row', new Set(m.sels.map(s => s.top)).size === 1, m.sels.map(s => s.id + '@' + s.top).join(' '));
+  H.check('P7 select text not clipped (scrollWidth <= clientWidth)', m.sels.every(s => s.sw <= s.cw), m.sels.map(s => `${s.text}:${s.sw}/${s.cw}`).join(' '));
+  // the longest month name must also fit
+  const sep = await page.evaluate(() => { const e = document.getElementById('dashFilterMonth'); e.value = '8'; const c = document.createElement('canvas').getContext('2d'); const cs = getComputedStyle(e); c.font = `${cs.fontWeight} ${cs.fontSize} ${cs.fontFamily}`; const need = c.measureText('September').width + parseFloat(cs.paddingLeft) + 20; return { need: Math.round(need), have: e.clientWidth }; });
+  H.check('P7 "September" fits in the month select', sep.need <= sep.have, JSON.stringify(sep));
+  const sw = await page.evaluate(() => document.documentElement.scrollWidth);
+  H.check('P7 no horizontal scroll on dashboard', sw <= 390, 'scrollWidth=' + sw);
+  await page.evaluate(() => { document.getElementById('dashFilterMonth').value = '11'; });
+  H.reportErrors(page, 'P7 phone');
+  await ctx.close();
+  // Desktop dashboard: identical to baseline once the banner is out of the way
+  const dctx = await H.newContext('desktop'); const dpage = await H.newPage(dctx);
+  await dpage.evaluate(() => { localStorage.setItem('jns_last_backup', getNow().toISOString()); }); await dpage.reload({ waitUntil: 'load' }); await H.settle(dpage);
+  await H.go(dpage, 'dashboard');
+  await dpage.screenshot({ path: require('path').join(H.SHOTS, 'desktop-dashboard-nobanner.png'), animations: 'disabled', caret: 'hide' });
+  const r = await H.diffRatio(require('path').join(H.ROOT, 'tools/shots/baseline/desktop-dashboard.png'), require('path').join(H.SHOTS, 'desktop-dashboard-nobanner.png'));
+  H.check('P7 desktop dashboard matches baseline apart from the banner (<1% px)', r < 0.01, (r * 100).toFixed(3) + '% differ');
+  await dctx.close();
 };
 
 // ───────────── main ─────────────
