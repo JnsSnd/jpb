@@ -44,3 +44,56 @@ Started: 2026-12-15 10:04:08 +0800
   - PASS: no JS page errors, no failed requests other than Google's
 - Screenshots `tools/offline_dash.png` and `tools/offline_tx.png` were checked by eye. The dashboard renders, the Month/2026/December selects are not truncated, icons are glyphs (not boxes), and the table shows OFFLINE TEST.
 - To rerun: `npm i playwright && npx playwright install chromium`, then `node tools/offline-test.js`.
+
+## Phase 7 — Docs: PASS
+- Created `IPHONE-SETUP.md` (files table, GitHub Pages, iPhone install, data migration, updating, warnings). The UI labels in it ("Export JSON Backup", "Import JSON Backup", "Restore from Drive") were checked against index.html.
+
+---
+
+# Final summary
+Finished: 2026-12-15 10:09:15 +0800
+
+| Phase | Status | Commit |
+|---|---|---|
+| 0 Preflight | PASS | bec240e |
+| 1 App icons | PASS | 6c4e6f0 |
+| 2 Manifest | PASS | 79fab6f |
+| 3 Service worker | PASS | 79012f0 |
+| 4 index.html wiring | PASS | 79e2299 |
+| 5 iPhone CSS | PASS | ec97270 |
+| 6 Offline verification | PASS (13/13) | 06a31d9 |
+| 7 Docs | PASS | 2b819dd |
+
+## Files (`git diff --stat main...feature/iphone-pwa`)
+```
+ IPHONE-SETUP.md                    |  56 ++++++++++++++++
+ PROGRESS.md                        |  46 +++++++++++++
+ assets/css/app.css                 |  18 ++++-
+ assets/icons/apple-touch-icon.png  | Bin 0 -> 3191 bytes
+ assets/icons/favicon-32.png        | Bin 0 -> 725 bytes
+ assets/icons/icon-192.png          | Bin 0 -> 3507 bytes
+ assets/icons/icon-512.png          | Bin 0 -> 12805 bytes
+ assets/icons/icon-maskable-512.png | Bin 0 -> 12805 bytes
+ index.html                         |  20 +++++-
+ manifest.json                      |  17 +++++
+ sw.js                              |  75 +++++++++++++++++++++
+ tools/check-sw-files.js            |  17 +++++
+ tools/make-icons.js                |  43 ++++++++++++
+ tools/offline-test.js              | 131 +++++++++++++++++++++++++++++++++++++
+ tools/offline_dash.png             | Bin 0 -> 79895 bytes
+ tools/offline_tx.png               | Bin 0 -> 70014 bytes
+ 16 files changed, 421 insertions(+), 2 deletions(-)
+```
+Protected files (`assets/js/*`, bootstrap-icons CSS, fonts, `.gitattributes`, `backup/`) are unchanged: 0 diffs.
+
+## Phase 6 test results
+13/13 checks passed. SW in control; cache holds 21 keys (20 APP_FILES plus the woff2 `?hash` key); offline reload with the server killed: title, `navigate`, `Chart`, the OFFLINE TEST transaction and both fonts all OK; no page errors. Screenshots verified.
+
+## Open items for JNS
+1. **Python not installed.** The helper scripts are Node versions (`tools/*.js`) instead of the planned `.py` files. Their npm deps (sharp, playwright) were installed outside the repo, and no `package.json` or `node_modules` was committed. Do you want a `tools/package.json`, or Python ports later?
+2. **Screenshots committed** (`tools/offline_*.png`, ~150 KB) as test evidence. Delete them if you'd rather not keep them in the repo.
+3. **Line endings:** git warns "LF will be replaced by CRLF" for new files (it follows the repo's `.gitattributes`/autocrlf). That's harmless, but check it matches what you want.
+4. **Not tested on a real iPhone.** Safe-area padding (notch / home bar) only shows on a device; the headless test can't check it. Check it after install, especially the topbar under the status bar.
+5. The dashboard filter row sits slightly further from the left edge than the one on Transactions. That comes from existing styles, not this branch; left as is.
+
+**Branch NOT pushed. Review, merge to main, push, then enable GitHub Pages.**
