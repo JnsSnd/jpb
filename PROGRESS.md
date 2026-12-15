@@ -14,3 +14,7 @@ Started: 2026-12-15 10:04:08 +0800
 - Output in `assets/icons/`: apple-touch-icon 180, icon-192, icon-512, icon-maskable-512, favicon-32.
 - Self-test: sharp metadata shows all 5 files at their exact sizes, 3 channels, no alpha. I looked at icon-512 and the white wallet sits centered on the blue gradient.
 - To rerun: `npm i sharp` then `node tools/make-icons.js` (sharp was installed outside the repo, so it doesn't end up in a commit).
+
+## Phase 2 — Web app manifest: PASS
+- Created `manifest.json` with the exact content from the spec.
+- Self-test: `JSON.parse` succeeds (Node, since there's no Python) and all 3 icon paths exist.
