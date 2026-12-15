@@ -1,0 +1,168 @@
+/* JNS Budget — mobile UX screenshot + assertion harness (helper only, not used by the app).
+ * Node + Playwright equivalent of the planned ux-test.py (Python is not installed on this machine).
+ *
+ * Usage (from repo root):
+ *   npm i playwright sharp && npx playwright install chromium
+ *   node tools/ux-test.js --phase baseline      # reference screenshots only
+ *   node tools/ux-test.js --phase phase3        # screenshots + assertions of phase1..phase3
+ *   node tools/ux-test.js --phase final         # everything
+ *
+ * Screenshots: tools/shots/<phase>/<phone|desktop>-<page>.png (+ -modal.png)
+ * Time is frozen at FIXED_TIME (Asia/Manila) so screenshots are comparable across runs.
+ */
+const http = require('http');
+const fs = require('fs');
+const path = require('path');
+const { chromium } = require('playwright');
+const sharp = require('sharp');
+
+const ROOT = path.join(__dirname, '..');
+const PORT = 8765;
+const BASE = `http://127.0.0.1:${PORT}/`;
+const URL = BASE + 'index.html';
+const FIXED_TIME = new Date('2026-12-15T10:00:00+08:00');
+const TZ = 'Asia/Manila';
+const PAGES = ['dashboard', 'transactions', 'calendar', 'split', 'goals', 'reports', 'settings'];
+const PHASES = ['baseline', 'phase1', 'phase2', 'phase3', 'phase4', 'phase5', 'phase6', 'phase7', 'phase8', 'phase9', 'final'];
+const SEED = fs.readFileSync(path.join(__dirname, 'seed.js'), 'utf8');
+
+const argPhase = (process.argv.indexOf('--phase') > -1 ? process.argv[process.argv.indexOf('--phase') + 1] : 'baseline');
+if (!PHASES.includes(argPhase)) { console.error('Unknown phase ' + argPhase + '. Use one of: ' + PHASES.join(', ')); process.exit(2); }
+const SHOTS = path.join(__dirname, 'shots', argPhase);
+fs.mkdirSync(SHOTS, { recursive: true });
+
+// ───────────── static server (in-process; swSuffix lets tests serve a "new" sw.js) ─────────────
+const TYPES = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.json': 'application/json', '.png': 'image/png', '.woff2': 'font/woff2', '.woff': 'font/woff', '.svg': 'image/svg+xml' };
+const server = { swSuffix: '', requests: new Set(), inst: null };
+function startServer() {
+  return new Promise(res => {
+    server.inst = http.createServer((q, r) => {
+      let p = decodeURIComponent(q.url.split('?')[0]); if (p.endsWith('/')) p += 'index.html';
+      server.requests.add(p);
+      const f = path.join(ROOT, p);
+      if (!f.startsWith(ROOT)) { r.writeHead(403); return r.end(); }
+      fs.readFile(f, (e, d) => {
+        if (e) { r.writeHead(404); return r.end('404'); }
+        if (p === '/sw.js' && server.swSuffix) d = Buffer.concat([d, Buffer.from('\n' + server.swSuffix + '\n')]);
+        r.writeHead(200, { 'Content-Type': TYPES[path.extname(f)] || 'application/octet-stream', 'Cache-Control': 'no-cache' });
+        r.end(d);
+      });
+    }).listen(PORT, '127.0.0.1', res);
+  });
+}
+function stopServer() { return new Promise(res => server.inst ? server.inst.close(() => res()) : res()); }
+
+// ───────────── results ─────────────
+const results = [];
+function check(name, ok, info = '') {
+  results.push({ name, ok: !!ok, info });
+  console.log(`${ok ? 'PASS' : 'FAIL'}  ${name}${info ? '  (' + info + ')' : ''}`);
+}
+
+// ───────────── browser helpers ─────────────
+let browser;
+const PROFILES = {
+  phone: { viewport: { width: 390, height: 844 }, deviceScaleFactor: 2, isMobile: true, hasTouch: true },
+  desktop: { viewport: { width: 1366, height: 800 } },
+};
+async function newContext(kind, opts = {}) {
+  const ctx = await browser.newContext({
+    ...PROFILES[kind], timezoneId: TZ, colorScheme: opts.colorScheme || 'light',
+    serviceWorkers: opts.sw ? 'allow' : 'block', acceptDownloads: true,
+  });
+  await ctx.route(/accounts\.google\.com|googleapis\.com/, r => r.abort());
+  ctx._kind = kind;
+  return ctx;
+}
+function isGoogleNoise(msg) { return /accounts\.google\.com|googleapis\.com|gsi/i.test(msg); }
+async function newPage(ctx, { seed = true, fixedTime = true, clear = true } = {}) {
+  const page = await ctx.newPage();
+  page._errors = [];
+  page.on('pageerror', e => page._errors.push('pageerror: ' + e.message));
+  page.on('console', m => {
+    if (m.type() !== 'error') return;
+    const loc = (m.location() && m.location().url) || '';
+    if (isGoogleNoise(m.text()) || isGoogleNoise(loc)) return;
+    page._errors.push('console.error: ' + m.text());
+  });
+  if (fixedTime) await page.clock.setFixedTime(FIXED_TIME);
+  await page.goto(URL, { waitUntil: 'load' });
+  if (clear) { await page.evaluate(() => localStorage.clear()); await page.reload({ waitUntil: 'load' }); }
+  if (seed) { await page.evaluate(SEED); await page.reload({ waitUntil: 'load' }); }
+  await settle(page);
+  return page;
+}
+async function settle(page, ms = 350) { await page.evaluate(() => document.fonts.ready); await page.waitForTimeout(ms); }
+async function go(page, name) { await page.evaluate(n => navigate(n), name); await settle(page, 450); }
+async function shot(page, name) {
+  const file = path.join(SHOTS, `${page.context()._kind}-${name}.png`);
+  await page.screenshot({ path: file, animations: 'disabled', caret: 'hide' });
+  return file;
+}
+function reportErrors(page, label) {
+  check(`${label}: no page/console errors`, page._errors.length === 0, page._errors.slice(0, 5).join(' | '));
+  page._errors.length = 0;
+}
+
+// Pixel diff (share of pixels whose max channel delta > 24) vs the baseline shot
+async function diffRatio(a, b) {
+  if (!fs.existsSync(a) || !fs.existsSync(b)) return 1;
+  const [ra, rb] = await Promise.all([sharp(a).removeAlpha().raw().toBuffer({ resolveWithObject: true }), sharp(b).removeAlpha().raw().toBuffer({ resolveWithObject: true })]);
+  if (ra.info.width !== rb.info.width || ra.info.height !== rb.info.height) return 1;
+  let diff = 0; const n = ra.info.width * ra.info.height;
+  for (let i = 0; i < n; i++) {
+    const o = i * 3;
+    if (Math.max(Math.abs(ra.data[o] - rb.data[o]), Math.abs(ra.data[o + 1] - rb.data[o + 1]), Math.abs(ra.data[o + 2] - rb.data[o + 2])) > 24) diff++;
+  }
+  return diff / n;
+}
+async function compareToBaseline(kind, pages, limit = 0.01) {
+  for (const p of pages) {
+    const r = await diffRatio(path.join(__dirname, 'shots', 'baseline', `${kind}-${p}.png`), path.join(SHOTS, `${kind}-${p}.png`));
+    check(`${kind} ${p} matches baseline (<${(limit * 100).toFixed(1)}% px)`, r < limit, (r * 100).toFixed(3) + '% differ');
+  }
+}
+
+// ───────────── phase assertions (added as phases progress) ─────────────
+// Each receives the helper bag H and may open its own contexts/pages.
+const ASSERT = {};
+
+// ───────────── main ─────────────
+(async () => {
+  await startServer();
+  browser = await chromium.launch();
+  try {
+    // 1) Screenshots of every page in both profiles
+    for (const kind of ['phone', 'desktop']) {
+      const ctx = await newContext(kind);
+      const page = await newPage(ctx);
+      for (const p of PAGES) { await go(page, p); await shot(page, p); }
+      await go(page, 'dashboard');
+      await page.evaluate(() => openTxModal()); await settle(page, 400);
+      await shot(page, 'modal');
+      await page.evaluate(() => closeTxModal());
+      reportErrors(page, `${kind} screenshots`);
+      await ctx.close();
+    }
+    const n = fs.readdirSync(SHOTS).filter(f => f.endsWith('.png')).length;
+    check(`screenshots written to tools/shots/${argPhase}`, n >= 16, n + ' files');
+
+    // 2) Assertions for every phase up to the requested one (full regression each time)
+    const upTo = PHASES.indexOf(argPhase);
+    const H = { check, newContext, newPage, settle, go, shot, reportErrors, compareToBaseline, diffRatio, server, startServer, stopServer, URL, BASE, SHOTS, ROOT, PAGES, FIXED_TIME, SEED, argPhase };
+    for (const ph of PHASES.slice(1, upTo + 1)) {
+      if (!ASSERT[ph]) continue;
+      console.log(`\n── ${ph} assertions ──`);
+      try { await ASSERT[ph](H); } catch (e) { check(`${ph} assertions ran without exception`, false, e.message.split('\n')[0]); }
+    }
+  } catch (e) {
+    check('harness ran without exception', false, e.stack);
+  } finally {
+    await browser.close();
+    await stopServer();
+  }
+  const failed = results.filter(r => !r.ok);
+  console.log(`\n${results.length - failed.length}/${results.length} checks passed (phase ${argPhase})`);
+  if (failed.length) { console.log('FAILED:\n - ' + failed.map(f => f.name + (f.info ? ' (' + f.info + ')' : '')).join('\n - ')); }
+  process.exit(failed.length ? 1 : 0);
+})();

@@ -97,3 +97,18 @@ Protected files (`assets/js/*`, bootstrap-icons CSS, fonts, `.gitattributes`, `b
 5. The dashboard filter row sits slightly further from the left edge than the one on Transactions. That comes from existing styles, not this branch; left as is.
 
 **Branch NOT pushed. Review, merge to main, push, then enable GitHub Pages.**
+
+---
+---
+
+# JNS Budget — Mobile UX upgrade progress log
+
+Branch: `feature/ux-mobile` (from `feature/iphone-pwa` @ 380d9fc, which is identical to `main`)
+Started: 2026-12-15 10:22:10 +0800
+
+## Phase 0 — Preflight & harness: PASS
+- Tree clean; `feature/iphone-pwa` exists; `sw.js` and `manifest.json` present. Created branch `feature/ux-mobile`.
+- **Python is still not installed**, so the harness is Node + Playwright (`tools/ux-test.js`), not `ux-test.py`. The `python -m http.server` subprocess is replaced by an in-process Node static server. Because it's in-process, the Phase 2 test can serve a modified `sw.js` without touching the file on disk.
+- `tools/seed.js`: 20 deterministic PHP transactions over the last 10 days (incl. today/yesterday), across 7 categories, income + expense.
+- Harness: phone (390×844, DPR 2, mobile, touch) + desktop (1366×800) contexts, timezone Asia/Manila, **clock frozen at 2026-12-15 10:00** so screenshots compare cleanly. Google requests are aborted on purpose. Fails on any `pageerror`/`console.error`. `--phase X` runs the screenshots plus the assertions of every phase up to X (full regression each time).
+- Baseline: 3/3 checks, 0 errors, 16 screenshots in `tools/shots/baseline/`. Only `baseline/` and `final/` are committed; the per-phase folders stay local.
