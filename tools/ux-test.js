@@ -711,6 +711,46 @@ ASSERT.phase9 = async H => {
   await ddc.close();
 };
 
+ASSERT.final = async H => {
+  const fs = require('fs'), path = require('path');
+  const swSrc = fs.readFileSync(path.join(H.ROOT, 'sw.js'), 'utf8');
+  const cacheName = swSrc.match(/const CACHE_VERSION = '([^']+)'/)[1];
+  const appFiles = swSrc.match(/const APP_FILES = \[([\s\S]*?)\];/)[1].match(/'([^']+)'/g).map(s => s.slice(1, -1));
+  H.check('F CACHE_VERSION bumped to jns-budget-v2', cacheName === 'jns-budget-v2', cacheName);
+  // Every file the app requested during this whole run must be precached
+  const listed = new Set(appFiles.map(p => p === './' ? '/' : p.replace(/^\./, '')));
+  const requested = [...H.server.requests].filter(p => p !== '/sw.js');
+  const notCached = requested.filter(p => !listed.has(p));
+  H.check('F every requested app file is in APP_FILES', notCached.length === 0, notCached.length ? notCached.join(', ') : requested.length + ' distinct paths requested, all listed');
+  const missingOnDisk = appFiles.filter(p => !fs.existsSync(path.join(H.ROOT, p === './' ? 'index.html' : p)));
+  H.check('F every APP_FILES path exists on disk', missingOnDisk.length === 0, missingOnDisk.join(', '));
+
+  // Offline round-trip with the real service worker
+  const ctx = await H.newContext('phone', { sw: true });
+  const page = await H.newPage(ctx, { fixedTime: false });
+  await noWarnRule(page);
+  await page.evaluate(() => navigator.serviceWorker.ready);
+  await page.reload({ waitUntil: 'load' }); await H.settle(page, 1500);
+  H.check('F SW controls the page', await page.evaluate(() => !!navigator.serviceWorker.controller));
+  const cached = await page.evaluate(async n => (await (await caches.open(n)).keys()).map(r => new URL(r.url).pathname), cacheName);
+  const notInCache = [...listed].filter(p => !cached.includes(p));
+  H.check(`F cache ${cacheName} holds all ${appFiles.length} APP_FILES`, notInCache.length === 0, notInCache.join(', ') || cached.length + ' keys');
+  await H.stopServer(); await ctx.setOffline(true);
+  await page.reload({ waitUntil: 'load' }); await H.settle(page, 600);
+  const off = await page.evaluate(() => ({ title: document.title, nav: typeof navigate === 'function', chart: typeof Chart === 'function', n: S.transactions.length, dm: document.fonts.check('16px "DM Sans"'), bi: document.fonts.check('16px bootstrap-icons'), tabbar: getComputedStyle(document.getElementById('tabbar')).display, income: document.getElementById('dashIncome').textContent }));
+  H.check('F offline: app loads (title, navigate, Chart, fonts, tab bar)', off.title === 'JNS Budget' && off.nav && off.chart && off.dm && off.bi && off.tabbar === 'flex', JSON.stringify(off));
+  H.check('F offline: seed data present (20 tx, dashboard totals)', off.n === 20 && off.income === '₱21,250.00', `${off.n} tx, income ${off.income}`);
+  await page.tap('#tabAddBtn'); await page.fill('#txAmount', '42');
+  await page.tap('#txCatChips .cat-chip >> nth=0'); await page.fill('#txDesc', 'Offline add'); await page.tap('#txSaveBtn'); await page.waitForTimeout(300);
+  await page.reload({ waitUntil: 'load' }); await H.settle(page, 400);
+  H.check('F offline: ➕ adds a transaction that survives an offline reload', await page.evaluate(() => S.transactions.length === 21 && S.transactions.some(t => t.desc === 'Offline add' && t.amount === 42)));
+  await H.go(page, 'transactions'); await H.shot(page, 'offline-transactions');
+  H.check('F offline: new tx visible in the card list', await page.evaluate(() => [...document.querySelectorAll('#txCards .tx-row-desc')].some(e => e.textContent === 'Offline add')));
+  H.reportErrors(page, 'F offline phone');
+  await ctx.setOffline(false); await ctx.close();
+  await H.startServer();
+};
+
 // ───────────── main ─────────────
 (async () => {
   await startServer();

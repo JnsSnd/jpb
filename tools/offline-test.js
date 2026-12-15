@@ -61,19 +61,21 @@ function check(name, ok, info = '') {
 
     // Let stale-while-revalidate writes settle, then inspect the cache
     await page.waitForTimeout(1500);
-    const cache = await page.evaluate(async () => {
-      const c = await caches.open('jns-budget-v1');
-      return (await c.keys()).map(r => r.url);
-    });
+    // Version and file list are read from sw.js, so this test keeps working after CACHE_VERSION bumps
     const swSrc = require('fs').readFileSync(path.join(ROOT, 'sw.js'), 'utf8');
+    const cacheName = swSrc.match(/const CACHE_VERSION = '([^']+)'/)[1];
     const appFiles = swSrc.match(/const APP_FILES = \[([\s\S]*?)\];/)[1].match(/'([^']+)'/g).map(s => s.slice(1, -1));
+    const cache = await page.evaluate(async name => {
+      const c = await caches.open(name);
+      return (await c.keys()).map(r => r.url);
+    }, cacheName);
     const base = `http://127.0.0.1:${PORT}/`;
     const missing = appFiles.map(p => new globalThis.URL(p, base).href).filter(u => !cache.includes(u));
-    check('cache jns-budget-v1 holds every APP_FILES entry', missing.length === 0,
+    check(`cache ${cacheName} holds every APP_FILES entry`, missing.length === 0,
       `${cache.length} entries in cache, ${appFiles.length} in APP_FILES${missing.length ? ', missing: ' + missing.join(', ') : ''}`);
     const extra = cache.filter(u => !appFiles.map(p => new globalThis.URL(p, base).href).includes(u));
     if (extra.length) console.log('      extra cache keys:', extra.join(', '));
-    check('cache holds 21 entries (spec)', cache.length === 21, `actual ${cache.length}`);
+    check('cache holds APP_FILES + the bootstrap-icons ?hash font key', cache.length === appFiles.length + 1, `actual ${cache.length}, expected ${appFiles.length + 1}`);
 
     // 2) Add a test transaction through the app's own state
     await page.evaluate(() => {

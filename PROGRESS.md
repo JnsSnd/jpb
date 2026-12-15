@@ -174,3 +174,64 @@ Started: 2026-12-15 10:22:10 +0800
 - Charts: on a theme flip the visible dashboard/reports charts are re-rendered. **Bug fixed:** the Reports bar charts and the CutOff comparison passed `'var(--text3)'`/`'var(--border)'` strings that Chart.js can't resolve, so ticks and grid lines were solid black (unreadable in dark). They now use `cssVar()`. The desktop Reports page in light differs 0.755% from the baseline because of this (grid lines black → intended light grey); still under the 1% bar.
 - Fixed by the tests: `setTheme()`/`toggleDark()` saved `jns_dark` *before* re-resolving (stale value); the order is now applyDark → persist. The Undo button on the (light) dark-theme toast was 2.12:1 contrast, now a deeper blue.
 - Tests: system dark/light + unset → dark/light. Light override with system dark survives reload. System again follows. Live `emulateMedia` switch follows, and the dashboard chart legend color changes. Sidebar toggle → explicit light/dark with correct label. Reports tick/grid colors resolved. Automated contrast check of 24 new-component text/background pairs in dark (all pass; primary text ≥4.5:1). Legacy `jns_dark=true` without `jns_theme` → System. Dark screenshots: `tools/shots/phase9/phone-dark-*.png`, `desktop-dark-*.png`.
+
+## Phase 10 — Cache bump, final regression, docs: PASS (155/155 + 13/13)
+- `sw.js`: `CACHE_VERSION = 'jns-budget-v2'`. No new asset files were added in this run (all new JS/CSS went into `app.js`/`app.css`), so `APP_FILES` is unchanged. Verified: the 19 distinct paths the app requested during the full run are all in `APP_FILES`, and all 20 entries exist on disk.
+- `node tools/ux-test.js --phase final` → **155/155** (every Phase 1–9 assertion, phone + desktop, light + dark), plus a real-SW offline round-trip: cache `jns-budget-v2` holds all 20 files. With the server stopped and the browser offline, the reload shows title, functions, fonts and tab bar, 20 seeded tx and dashboard totals. ➕ adds a tx offline and it survives another offline reload. 0 page errors.
+- `node tools/offline-test.js` (PWA run's test; now reads the cache name and file list from `sw.js` instead of hard-coding v1/21) → **13/13**.
+- Desktop pixel diff vs baseline: transactions 0.000%, calendar 0.000%, split 0.000%, goals 0.000%, reports 0.755% (intentional chart-color fix, Phase 9), settings 0.067% (two new tabs on the existing 2nd row), dashboard without the banner 0.000%.
+- `IPHONE-SETUP.md`: "What's new (v2)" section, "how the phone gets v2" (open online once → "New version ready" → Refresh), updated cache-bump instructions (next is v3), new test tools in the files table.
+- Commit: this commit (`chore(ux): bump cache to v2, final regression, docs`).
+
+---
+
+# Final summary (mobile UX run)
+Finished: 2026-12-15 10:57:43 +0800
+
+| Phase | Status | Commit | Note |
+|---|---|---|---|
+| 0 Preflight & harness | PASS | 05a98dd | Node + Playwright harness (no Python), frozen clock, 16 baseline shots |
+| 1 Data safety | PASS | b2416cd | Share-sheet backup, 7-day reminder banner + snooze, last-backup line, persistent storage |
+| 2 Update notice | PASS | 81a6d14 | "New version ready" bar on SW controller change; update() on reopen, max 1/h |
+| 3 Bottom tab bar | PASS | ceb79f7 | 5 slots + raised ➕; fixed hidden toast swallowing taps |
+| 4 Transaction cards | PASS | 566ee04 | Grouped by day with day net; same filtered list as table; escaped |
+| 5 Quick-entry form | PASS | a317761 | Toggle, big amount (sync focus), usage-sorted chips, Today/Yesterday, optional desc, Save & add another |
+| 6 Undo / confirm / swipe | PASS | 3531a9a | 0 native confirm(); exact-index undo; in-app confirm; swipe Edit/Delete |
+| 7 Compact dashboard | PASS | 9d1289c | Net hero + income/expense in first viewport; one-row selects; baseline regenerated with charts |
+| 8 Favorites | PASS | 60db3a3 | jns_favs, chips in form, ☆ toggle, Settings list with undo, old backups OK |
+| 9 System theme | PASS | f79f85d | jns_theme System/Light/Dark, live follow, charts recolor; fixed black chart ticks |
+| 10 Final | PASS | (this commit) | v2 cache, 155/155 + 13/13, docs |
+
+## Files changed (`git diff --stat feature/iphone-pwa...feature/ux-mobile`, screenshots excluded)
+```
+ IPHONE-SETUP.md        |  21 +-
+ PROGRESS.md            |  77 +++++
+ assets/css/app.css     | 157 ++++++++++
+ assets/js/app.js       | 474 +++++++++++++++++++++++++----
+ index.html             | 145 +++++++--
+ sw.js                  |   2 +-
+ tools/offline-test.js  |  14 +-
+ tools/offline_dash.png | Bin 79895 -> 123183 bytes
+ tools/offline_tx.png   | Bin 70014 -> 81942 bytes
+ tools/seed.js          |  36 +++
+ tools/ux-test.js       | 792 +++++++++++++++++++++++++++++++++++++++++++++++++
+ 11 files changed, 1628 insertions(+), 90 deletions(-)
+```
+Plus `tools/shots/baseline/` (16 PNGs) and `tools/shots/final/` (37 PNGs). Untouched as required: `manifest.json`, `chart.min.js`, `bootstrap-icons.min.css`, fonts, `assets/icons/*`, `.gitattributes`, `backup/` (0 diffs).
+
+## Screenshots to review
+- **`tools/shots/final/phone-*.png`**: every page plus `phone-quick-add`, `phone-favorites-modal`, `phone-swipe-open`, `phone-confirm-clear`, `phone-update-bar`, `phone-tabbar-transactions-end`, `phone-settings-favorites`, `phone-offline-transactions`
+- `tools/shots/final/phone-dark-*.png`: dark mode, incl. `phone-dark-modal` and `phone-dark-toast-updatebar`
+- `tools/shots/final/desktop-*.png` vs `tools/shots/baseline/desktop-*.png`: desktop unchanged apart from the banner, the new Add form and the Reports chart colors
+
+## Open questions for JNS
+1. **Existing dark-mode users:** per the spec, a missing `jns_theme` means **System**. If your phone is in Light mode but you had the app's Dark Mode on, the app will switch to light after the update until you pick Dark in Settings → Appearance (or tap the sidebar toggle). Should an existing `jns_dark=true` be migrated to an explicit Dark instead?
+2. **Amount focus only when adding:** the keyboard pops up for ➕ but not when tapping a card to edit (so it doesn't cover the details). OK?
+3. **Category chip order** is by usage *for the selected type* (expense vs income), and Expense now preselects your most-used expense category (it used to be the first one alphabetically). OK?
+4. **Default date is now the local date.** The old code used UTC, which gave yesterday's date before 8am in PH. Other old spots still use `toISOString()` (needs "Mark Paid" date, rollover date, cutoff helpers); I left those alone. Fix them too?
+5. **Favorites dedupe** (same name ignoring case + category + type) updates the amount and keeps the original name. OK?
+6. **Pre-existing unescaped text** outside the new UI: the dashboard "Recent" list, calendar day modal, goals, category/needs/wants lists and the rollover modal still insert names/descriptions as raw HTML. Only you can enter that text (or an imported backup), so the risk is low. The new code and the transactions table are escaped. Escape the rest in a follow-up?
+7. **Not verified on a real iPhone:** swipe was tested with emulated touch, and safe areas, tab-bar blur, the Share sheet and the decimal keypad still need a real-device check. Python is still not installed, so all tools are Node (`npm i playwright sharp`; deps were installed outside the repo).
+8. The phone dashboard still shows the "Dashboard" heading under the identical topbar title. Hide it on phones to save another ~50px?
+
+**Branch NOT pushed. Review screenshots → merge into main → push → open the app on iPhone online once.**

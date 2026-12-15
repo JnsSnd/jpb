@@ -14,8 +14,25 @@ JNS Budget can be installed on the iPhone home screen as an app and runs **fully
 | `tools/make-icons.js` | Regenerates the icons (`npm i sharp`, then `node tools/make-icons.js`) |
 | `tools/check-sw-files.js` | Checks that every path in `sw.js` `APP_FILES` exists (one missing file breaks offline install) |
 | `tools/offline-test.js` | Headless offline test (`npm i playwright && npx playwright install chromium`, then `node tools/offline-test.js`) |
+| `tools/ux-test.js`, `tools/seed.js` | v2 phone + desktop screenshot and regression suite (`npm i playwright sharp`, then `node tools/ux-test.js --phase final`). Screenshots go to `tools/shots/` |
 
 Helper scripts in `tools/` are not used by the app.
+
+## What's new (v2)
+
+v2 makes the app feel like a native phone app at phone widths (≤640px). On a computer, everything looks and works as before, apart from the backup reminder and the improved Add form.
+
+- **Backup reminders.** The dashboard shows a "Back up your data" banner when you have never backed up, or your last backup is more than 7 days old. **Back up now** opens the iPhone **Share sheet**, so you can Save to Files, iCloud Drive or send it in Messenger. **Later** hides the banner for 24 hours. Settings → Data shows when you last backed up, and a Google Drive sync counts as a backup too. The app also asks iOS to keep its storage (persistent storage).
+- **"New version ready".** When an update has downloaded, a bar appears with a **Refresh** button. The app checks for updates each time you reopen it (at most once an hour).
+- **Bottom tabs.** Dashboard · Transactions · **➕** · Calendar · More. The big ➕ in the middle adds a transaction. More opens the menu (Budget Rule, Goals, Reports, Settings).
+- **Quick add.** Tap Expense/Income, type the amount (the number keypad opens straight away), tap a category chip (your most-used are first), then tap Save. Today/Yesterday buttons set the date. Description is optional (it defaults to the category name). **Save & add another** keeps the form open for the next entry.
+- **Transactions as cards.** Grouped by day (Today, Yesterday, Sat, Dec 13…) with each day's total. Tap a card to edit it. **Swipe left** to show **Edit** and **Delete**.
+- **Undo.** Deleting a transaction, goal, category, needs/wants item or favorite happens right away, with an **Undo** button for 5 seconds. "Clear All Data" and "Restore from Drive" still ask first, in an in-app dialog.
+- **Favorites.** Tick **☆ Save as favorite** when saving something you repeat (Jeep fare ₱13, lunch…). It then appears as a one-tap chip at the top of Add Transaction. Manage favorites in Settings → Favorites.
+- **Dark mode follows your iPhone.** Settings → Appearance: **System** (default) / Light / Dark. The sidebar Dark Mode button still works as a manual switch. Charts now use readable colors in both themes.
+- **Compact dashboard on phones.** Net balance, income and expenses are visible without scrolling.
+
+**Getting v2 on your iPhone:** after the update is pushed to GitHub Pages, open the app **once while online**. It downloads v2 in the background (`CACHE_VERSION` is now `jns-budget-v2`) and shows the **"New version ready"** bar. Tap **Refresh**. Your data is not affected: all old data and old backup files still load.
 
 ## 1. Host on GitHub Pages
 
@@ -44,9 +61,9 @@ The home-screen app has **its own separate storage**. It does not see data from 
 
 After you change **any** app file (HTML, CSS, JS, fonts, icons):
 
-1. Open `sw.js` and bump `CACHE_VERSION`, for example `'jns-budget-v1'` → `'jns-budget-v2'`.
+1. Open `sw.js` and bump `CACHE_VERSION`. It is currently `'jns-budget-v2'`, so the next one is `'jns-budget-v3'`.
 2. If you added a new asset file, add its path to `APP_FILES` (as `./path/to/file`). Run `node tools/check-sw-files.js` to confirm every path exists.
-3. Push to `main`. The next time the phone opens the app online it downloads the new files and deletes the old cache. You may need to close and reopen the app once.
+3. Push to `main`. The next time the phone opens the app online, it downloads the new files, deletes the old cache and shows the **"New version ready"** bar. Tap **Refresh**.
 
 ## ⚠️ Warnings
 

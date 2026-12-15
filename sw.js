@@ -2,7 +2,7 @@
  * Saves every app file on the device on first visit, so the app opens with no internet.
  * When you change any app file, bump CACHE_VERSION so phones pick up the new files.
  */
-const CACHE_VERSION = 'jns-budget-v1';
+const CACHE_VERSION = 'jns-budget-v2';
 
 const APP_FILES = [
   './',
