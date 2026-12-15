@@ -42,10 +42,18 @@ function loadState(){return{
   budgetRule:DB.get('jns_budget_rule')||{needs:50,wants:30,savings:20},
   cutoff:DB.get('jns_cutoff')||{enabled:false,days:[]},
   favorites:DB.get('jns_favs')||[], // one-tap presets [{id,desc,amount,catId,type}] (new key, safe default)
+  theme:readThemePref(), // 'system' | 'light' | 'dark' (new key jns_theme; missing → 'system'). S.dark stays the resolved boolean.
 }}
+const THEMES=['system','light','dark'];
+function readThemePref(){
+  const raw=localStorage.getItem('jns_theme');if(!raw)return'system';
+  try{const v=JSON.parse(raw);if(THEMES.includes(v))return v;}catch(e){}
+  return THEMES.includes(raw)?raw:'system'; // also accept a plain (non-JSON) value
+}
 // Fill in fields that older data / older JSON backups don't have, so they keep loading
 function normalizeState(){
   if(!Array.isArray(S.favorites))S.favorites=[];
+  if(!THEMES.includes(S.theme))S.theme='system';
 }
 function persist(){
   DB.set('jns_tx',S.transactions);DB.set('jns_cats',S.categories);DB.set('jns_goals',S.goals);
@@ -55,6 +63,7 @@ function persist(){
   DB.set('jns_budget_rule',S.budgetRule);
   DB.set('jns_cutoff',S.cutoff);
   DB.set('jns_favs',S.favorites||[]);
+  DB.set('jns_theme',THEMES.includes(S.theme)?S.theme:'system');
   // Auto-sync to Google Drive if enabled
   if(gdriveToken&&localStorage.getItem('jns_gdrive_autosync')==='1'){
     gdriveSyncNow();
@@ -478,14 +487,38 @@ function renderProjectionCard(txs){
 // ════════════════════════════════
 //  DARK MODE
 // ════════════════════════════════
+// Theme: 'system' follows the iPhone (prefers-color-scheme); 'light'/'dark' are manual overrides.
+const _darkMQ=window.matchMedia?window.matchMedia('(prefers-color-scheme: dark)'):null;
+function resolveDark(){const t=S.theme||'system';return t==='dark'||(t==='system'&&!!(_darkMQ&&_darkMQ.matches));}
+// Sidebar toggle: switches to an explicit light/dark choice
 function toggleDark(){
-  S.dark=!S.dark;persist();applyDark();
+  S.theme=S.dark?'light':'dark';applyDark();persist(); // applyDark first so jns_dark saves the new value
+}
+function setTheme(t){
+  if(!THEMES.includes(t))return;
+  S.theme=t;applyDark();persist();
 }
 function applyDark(){
+  const prev=document.documentElement.getAttribute('data-theme');
+  S.dark=resolveDark();
   document.documentElement.setAttribute('data-theme',S.dark?'dark':'light');
   document.getElementById('darkIcon').className='bi bi-'+(S.dark?'sun':'moon')+' nav-icon';
   document.getElementById('darkLabel').textContent=S.dark?'Light Mode':'Dark Mode';
+  document.querySelectorAll('#themeToggle .seg').forEach(b=>b.classList.toggle('active',b.dataset.themeOpt===(S.theme||'system')));
+  // Chart colors are read from CSS variables at render time → redraw visible charts when the theme flips
+  if(prev&&prev!==(S.dark?'dark':'light'))redrawCharts();
 }
+function redrawCharts(){
+  const p=document.querySelector('.page.active')?.id;
+  if(p==='page-dashboard'&&pieInst)renderDashboard();
+  if(p==='page-reports')renderReports();
+}
+if(_darkMQ){
+  const onSystemTheme=()=>{if((S.theme||'system')==='system')applyDark();};
+  if(_darkMQ.addEventListener)_darkMQ.addEventListener('change',onSystemTheme);else if(_darkMQ.addListener)_darkMQ.addListener(onSystemTheme);
+}
+// Resolve a CSS variable to a real color (Chart.js can't read 'var(--x)' strings)
+function cssVar(name){return getComputedStyle(document.documentElement).getPropertyValue(name).trim()}
 
 // ════════════════════════════════
 //  VIRTUAL CLOCK (device time + testable override)
@@ -1576,7 +1609,7 @@ function renderReports(){
         {label:'Income',data:dayInc,backgroundColor:'rgba(16,185,129,0.7)',borderRadius:4},
         {label:'Expense',data:dayExp,backgroundColor:'rgba(239,68,68,0.7)',borderRadius:4},
       ]},
-      options:{responsive:true,maintainAspectRatio:false,plugins:{legend:{labels:{color:'var(--text2)',font:{family:'DM Sans',size:11}}}},scales:{x:{ticks:{color:'var(--text3)'},grid:{display:false}},y:{ticks:{color:'var(--text3)'},grid:{color:'var(--border)'}}}}
+      options:{responsive:true,maintainAspectRatio:false,plugins:{legend:{labels:{color:cssVar('--text2'),font:{family:'DM Sans',size:11}}}},scales:{x:{ticks:{color:cssVar('--text3')},grid:{display:false}},y:{ticks:{color:cssVar('--text3')},grid:{color:cssVar('--border')}}}}
     });
   } else if(filterYear){
     if(trendTitleEl)trendTitleEl.textContent=`Monthly Trend — ${filterYear}`;
@@ -1589,7 +1622,7 @@ function renderReports(){
         {label:'Income',data:incD,backgroundColor:'rgba(16,185,129,0.7)',borderRadius:4},
         {label:'Expense',data:expD,backgroundColor:'rgba(239,68,68,0.7)',borderRadius:4},
       ]},
-      options:{responsive:true,maintainAspectRatio:false,plugins:{legend:{labels:{color:'var(--text2)',font:{family:'DM Sans',size:11}}}},scales:{x:{ticks:{color:'var(--text3)'},grid:{display:false}},y:{ticks:{color:'var(--text3)'},grid:{color:'var(--border)'}}}}
+      options:{responsive:true,maintainAspectRatio:false,plugins:{legend:{labels:{color:cssVar('--text2'),font:{family:'DM Sans',size:11}}}},scales:{x:{ticks:{color:cssVar('--text3')},grid:{display:false}},y:{ticks:{color:cssVar('--text3')},grid:{color:cssVar('--border')}}}}
     });
   } else {
     if(trendTitleEl)trendTitleEl.textContent='Monthly Trend (Last 12 Months)';
@@ -1602,7 +1635,7 @@ function renderReports(){
         {label:'Income',data:incD,backgroundColor:'rgba(16,185,129,0.7)',borderRadius:4},
         {label:'Expense',data:expD,backgroundColor:'rgba(239,68,68,0.7)',borderRadius:4},
       ]},
-      options:{responsive:true,maintainAspectRatio:false,plugins:{legend:{labels:{color:'var(--text2)',font:{family:'DM Sans',size:11}}}},scales:{x:{ticks:{color:'var(--text3)'},grid:{display:false}},y:{ticks:{color:'var(--text3)'},grid:{color:'var(--border)'}}}}
+      options:{responsive:true,maintainAspectRatio:false,plugins:{legend:{labels:{color:cssVar('--text2'),font:{family:'DM Sans',size:11}}}},scales:{x:{ticks:{color:cssVar('--text3')},grid:{display:false}},y:{ticks:{color:cssVar('--text3')},grid:{color:cssVar('--border')}}}}
     });
   }
   // Pie — filtered
@@ -1613,7 +1646,7 @@ function renderReports(){
   if(rPieInst)rPieInst.destroy();
   if(pd.length)rPieInst=new Chart(document.getElementById('reportPieChart').getContext('2d'),{
     type:'doughnut',data:{labels:pl,datasets:[{data:pd,backgroundColor:pc,borderWidth:0}]},
-    options:{plugins:{legend:{position:'bottom',labels:{color:'var(--text2)',font:{family:'DM Sans',size:11},boxWidth:10,padding:12}}},cutout:'65%',responsive:true,maintainAspectRatio:false}
+    options:{plugins:{legend:{position:'bottom',labels:{color:cssVar('--text2'),font:{family:'DM Sans',size:11},boxWidth:10,padding:12}}},cutout:'65%',responsive:true,maintainAspectRatio:false}
   });
   renderCutoffCompare();
 }
@@ -1644,7 +1677,7 @@ function renderCutoffCompare(){
     ]},
     options:{responsive:true,maintainAspectRatio:false,
       plugins:{legend:{labels:{color:getComputedStyle(document.documentElement).getPropertyValue('--text2'),font:{family:'DM Sans',size:11}}}},
-      scales:{x:{ticks:{color:'var(--text3)',maxRotation:30,font:{size:10}},grid:{display:false}},y:{ticks:{color:'var(--text3)'},grid:{color:'var(--border)'}}}}
+      scales:{x:{ticks:{color:cssVar('--text3'),maxRotation:30,font:{size:10}},grid:{display:false}},y:{ticks:{color:cssVar('--text3')},grid:{color:cssVar('--border')}}}}
   });
   // Table
   document.getElementById('cutoffCompareTable').innerHTML=`

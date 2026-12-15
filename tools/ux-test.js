@@ -620,6 +620,97 @@ ASSERT.phase8 = async H => {
   await ctx.close();
 };
 
+// Contrast of an element's text vs its effective (composited) background
+const contrastOf = (page, sel) => page.evaluate(sel => {
+  const el = document.querySelector(sel); if (!el) return null;
+  const parse = s => { const m = s.match(/rgba?\(([^)]+)\)/); if (!m) return [0, 0, 0, 0]; const p = m[1].split(/[ ,/]+/).filter(Boolean).map(Number); return [p[0], p[1], p[2], p.length > 3 ? p[3] : 1]; };
+  const layers = []; let n = el;
+  while (n && n.nodeType === 1) { const c = parse(getComputedStyle(n).backgroundColor); if (c[3] > 0) layers.push(c); if (c[3] >= 1) break; n = n.parentElement; }
+  let bg = [255, 255, 255]; if (!n) bg = parse(getComputedStyle(document.body).backgroundColor).slice(0, 3);
+  for (let i = layers.length - 1; i >= 0; i--) { const [r, g, b, a] = layers[i]; bg = [r * a + bg[0] * (1 - a), g * a + bg[1] * (1 - a), b * a + bg[2] * (1 - a)]; }
+  const fg = parse(getComputedStyle(el).color);
+  const lum = c => { const v = c.slice(0, 3).map(x => { x /= 255; return x <= 0.03928 ? x / 12.92 : Math.pow((x + 0.055) / 1.055, 2.4); }); return 0.2126 * v[0] + 0.7152 * v[1] + 0.0722 * v[2]; };
+  const f = [fg[0] * fg[3] + bg[0] * (1 - fg[3]), fg[1] * fg[3] + bg[1] * (1 - fg[3]), fg[2] * fg[3] + bg[2] * (1 - fg[3])];
+  const L1 = lum(f), L2 = lum(bg);
+  return +((Math.max(L1, L2) + 0.05) / (Math.min(L1, L2) + 0.05)).toFixed(2);
+}, sel);
+ASSERT.phase9 = async H => {
+  const theme = p => p.evaluate(() => document.documentElement.getAttribute('data-theme'));
+  // System dark, no jns_theme → dark
+  const dctx = await H.newContext('phone', { colorScheme: 'dark' });
+  const dp = await H.newPage(dctx);
+  H.check('P9 system dark + jns_theme unset → data-theme="dark"', (await theme(dp)) === 'dark' && (await dp.evaluate(() => S.theme === 'system' && localStorage.getItem('jns_theme') !== '"light"')));
+  // Choose Light in Settings → stays light after reload
+  await H.go(dp, 'settings'); await dp.click('.stab:has-text("Appearance")');
+  H.check('P9 Settings segmented control shows "System" active', await dp.evaluate(() => document.querySelector('#themeToggle .seg.active')?.dataset.themeOpt === 'system'));
+  await dp.click('#themeToggle .seg[data-theme-opt="light"]');
+  H.check('P9 choosing Light with system dark → light', (await theme(dp)) === 'light');
+  await dp.reload({ waitUntil: 'load' }); await H.settle(dp);
+  H.check('P9 Light override survives reload', (await theme(dp)) === 'light' && (await dp.evaluate(() => S.theme === 'light' && localStorage.getItem('jns_dark') === 'false')));
+  await H.go(dp, 'settings'); await dp.click('.stab:has-text("Appearance")');
+  await dp.click('#themeToggle .seg[data-theme-opt="system"]');
+  H.check('P9 choosing System again follows the system (dark)', (await theme(dp)) === 'dark' && (await dp.evaluate(() => localStorage.getItem('jns_dark') === 'true')));
+  // Live system change while in System mode; charts redraw with theme colors
+  await H.go(dp, 'dashboard');
+  const legendDark = await dp.evaluate(() => pieInst.options.plugins.legend.labels.color.trim());
+  await dp.emulateMedia({ colorScheme: 'light' }); await dp.waitForTimeout(300);
+  const live = await dp.evaluate(() => ({ t: document.documentElement.getAttribute('data-theme'), legend: pieInst.options.plugins.legend.labels.color.trim(), text2: getComputedStyle(document.documentElement).getPropertyValue('--text2').trim() }));
+  H.check('P9 system switches to light live → app follows', live.t === 'light');
+  H.check('P9 dashboard chart re-rendered with new theme colors', live.legend === live.text2 && live.legend !== legendDark, JSON.stringify({ before: legendDark, after: live.legend }));
+  await dp.emulateMedia({ colorScheme: 'dark' }); await dp.waitForTimeout(300);
+  // Sidebar toggle still works (explicit override) and its label/icon update
+  await dp.evaluate(() => toggleDark());
+  const sb = await dp.evaluate(() => ({ t: document.documentElement.getAttribute('data-theme'), theme: S.theme, label: document.getElementById('darkLabel').textContent }));
+  H.check('P9 sidebar toggle sets explicit light (label "Dark Mode")', sb.t === 'light' && sb.theme === 'light' && sb.label === 'Dark Mode', JSON.stringify(sb));
+  await dp.evaluate(() => toggleDark());
+  H.check('P9 sidebar toggle back → explicit dark (label "Light Mode")', await dp.evaluate(() => document.documentElement.getAttribute('data-theme') === 'dark' && S.theme === 'dark' && document.getElementById('darkLabel').textContent === 'Light Mode'));
+  // Reports chart colors resolve to real colors (not black) in dark
+  await H.go(dp, 'reports');
+  const rc = await dp.evaluate(() => ({ tick: trendInst.options.scales.y.ticks.color, grid: trendInst.options.scales.y.grid.color, text3: getComputedStyle(document.documentElement).getPropertyValue('--text3').trim() }));
+  H.check('P9 reports chart ticks/grid use resolved theme colors', rc.tick === rc.text3 && /^#/.test(rc.grid), JSON.stringify(rc));
+  // Dark screenshots + contrast of the new components
+  await dp.evaluate(() => setTheme('system'));
+  for (const p of H.PAGES) { await H.go(dp, p); await H.shot(dp, 'dark-' + p); }
+  await H.go(dp, 'transactions');
+  const checks = [['.tx-row-desc', 4.5], ['.tx-row-amt', 3], ['.tx-day-head span:last-child', 3], ['.tx-row-cat', 2], ['.tab-item.active span', 3], ['.tab-item:not(.active) span', 2], ['#tabAddBtn i', 2.5], ['.page-header-left h2', 4.5]];
+  await H.go(dp, 'dashboard');
+  const dashChecks = [['.backup-banner-text strong', 4.5], ['.backup-banner-text span', 3], ['#dashBalance', 3], ['#dashIncome', 3], ['#dashExpense', 3]];
+  const res = [];
+  for (const [s, min] of dashChecks) { const c = await contrastOf(dp, s); res.push([s, c, min]); }
+  await H.go(dp, 'transactions');
+  for (const [s, min] of checks) { const c = await contrastOf(dp, s); res.push([s, c, min]); }
+  await dp.tap('#tabAddBtn'); await H.settle(dp, 250);
+  for (const [s, min] of [['#txTypeToggle .seg.active', 3], ['#txTypeToggle .seg:not(.active)', 3], ['.cat-chip.selected span:last-child', 4.5], ['.cat-chip:not(.selected) span:last-child', 3], ['.date-chip.active', 3], ['.fav-toggle span', 3], ['#txAmount', 3]]) { const c = await contrastOf(dp, s); res.push([s, c, min]); }
+  await H.shot(dp, 'dark-modal');
+  await dp.evaluate(() => closeTxModal());
+  await dp.evaluate(() => toast('Deleted', 'success', { actionLabel: 'Undo', onAction() {} })); await dp.waitForTimeout(350);
+  for (const [s, min] of [['#toast .toast-msg', 4.5], ['#toast .toast-action', 3]]) { const c = await contrastOf(dp, s); res.push([s, c, min]); }
+  await dp.evaluate(() => showUpdateBar()); await dp.waitForTimeout(300);
+  res.push(['.update-bar-text', await contrastOf(dp, '.update-bar-text'), 4.5]);
+  await H.shot(dp, 'dark-toast-updatebar');
+  const bad = res.filter(([, c, min]) => c === null || c < min);
+  H.check('P9 dark mode: new components have readable contrast', bad.length === 0, bad.length ? bad.map(([s, c, m]) => `${s}=${c}<${m}`).join(', ') : res.map(([s, c]) => s.split(' ')[0] + ':' + c).slice(0, 8).join(' '));
+  H.reportErrors(dp, 'P9 phone dark');
+  await dctx.close();
+  // System light, unset → light
+  const lctx = await H.newContext('phone', { colorScheme: 'light' });
+  const lp = await H.newPage(lctx);
+  H.check('P9 system light + jns_theme unset → data-theme="light"', (await theme(lp)) === 'light');
+  // Old data: jns_dark=true but no jns_theme → 'system' (spec), so it follows the phone
+  await lp.evaluate(() => { localStorage.setItem('jns_dark', 'true'); localStorage.removeItem('jns_theme'); }); await lp.reload({ waitUntil: 'load' }); await H.settle(lp);
+  H.check('P9 legacy jns_dark=true without jns_theme → System (follows phone: light)', await lp.evaluate(() => S.theme === 'system' && document.documentElement.getAttribute('data-theme') === 'light'));
+  // Plain (non-JSON) jns_theme value is accepted
+  await lp.evaluate(() => localStorage.setItem('jns_theme', 'dark')); await lp.reload({ waitUntil: 'load' }); await H.settle(lp);
+  H.check('P9 plain jns_theme="dark" accepted', (await theme(lp)) === 'dark');
+  H.reportErrors(lp, 'P9 phone light');
+  await lctx.close();
+  // Desktop in dark for review
+  const ddc = await H.newContext('desktop', { colorScheme: 'dark' }); const ddp = await H.newPage(ddc);
+  for (const p of ['dashboard', 'transactions', 'reports']) { await H.go(ddp, p); await H.shot(ddp, 'dark-' + p); }
+  H.reportErrors(ddp, 'P9 desktop dark');
+  await ddc.close();
+};
+
 // ───────────── main ─────────────
 (async () => {
   await startServer();

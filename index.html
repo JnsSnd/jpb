@@ -398,6 +398,7 @@
           <div class="stab" onclick="stab('data',this)"><i class="bi bi-database"></i> Data</div>
           <div class="stab" onclick="stab('cloudsync',this)"><i class="bi bi-cloud-arrow-up"></i> Cloud Sync</div>
           <div class="stab" onclick="stab('favorites',this)"><i class="bi bi-star"></i> Favorites</div>
+          <div class="stab" onclick="stab('appearance',this)"><i class="bi bi-circle-half"></i> Appearance</div>
         </div>
 
         <div class="spanel active" id="panel-categories">
@@ -586,6 +587,18 @@
             </div>
             <div class="divider" style="margin:14px 0 0"></div>
             <div id="favList"></div>
+          </div>
+        </div>
+
+        <div class="spanel" id="panel-appearance">
+          <div class="card" style="max-width:480px">
+            <div class="card-label">Theme</div>
+            <p style="font-size:13px;color:var(--text2);margin-bottom:16px;line-height:1.6">System follows your iPhone's Light/Dark setting automatically. Light or Dark always uses that look.</p>
+            <div class="seg-toggle seg-3" id="themeToggle">
+              <button type="button" class="seg" data-theme-opt="system" onclick="setTheme('system')"><i class="bi bi-phone"></i> System</button>
+              <button type="button" class="seg" data-theme-opt="light" onclick="setTheme('light')"><i class="bi bi-sun"></i> Light</button>
+              <button type="button" class="seg" data-theme-opt="dark" onclick="setTheme('dark')"><i class="bi bi-moon-stars"></i> Dark</button>
+            </div>
           </div>
         </div>
 
