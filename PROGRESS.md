@@ -24,3 +24,7 @@ Started: 2026-12-15 10:04:08 +0800
 - Created `tools/check-sw-files.js`, which parses `APP_FILES` out of sw.js and checks each path on disk.
 - Self-test: `node --check sw.js` passes. All 20 APP_FILES entries exist (0 missing). Every asset that index.html and the two CSS files reference is covered.
 - Note: APP_FILES has **20** entries, not 21. See Phase 6 for what the cache actually holds.
+
+## Phase 4 — index.html wiring: PASS
+- Replaced the viewport meta (adds `maximum-scale=1.0, viewport-fit=cover`), inserted the PWA/iPhone `<head>` block after `<title>`, and added the SW registration script after `app.js`. The GSI script tag is unchanged.
+- Self-test: `git diff index.html` shows 19 insertions and 1 deletion (the viewport line) and nothing else.
