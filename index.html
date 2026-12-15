@@ -831,6 +831,21 @@
   </div>
 </div>
 
+<!-- ═══ CONFIRM MODAL (destructive bulk actions) ═══ -->
+<div class="modal-overlay" id="confirmModal">
+  <div class="modal" style="max-width:400px">
+    <div class="modal-header">
+      <h3 id="confirmTitle" style="display:flex;align-items:center;gap:8px"></h3>
+      <button class="modal-close" onclick="closeConfirmDialog(false)"><i class="bi bi-x-lg"></i></button>
+    </div>
+    <div id="confirmMsg" style="font-size:13.5px;color:var(--text2);line-height:1.6"></div>
+    <div class="modal-footer">
+      <button class="btn btn-ghost" id="confirmCancel" onclick="closeConfirmDialog(false)">Cancel</button>
+      <button class="btn btn-danger-solid" id="confirmOk" onclick="closeConfirmDialog(true)">Delete</button>
+    </div>
+  </div>
+</div>
+
 <div class="toast" id="toast"></div>
 
 <!-- "New version ready" bar (shown by the service worker script below) -->

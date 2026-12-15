@@ -388,6 +388,133 @@ ASSERT.phase5 = async H => {
   await dctx.close();
 };
 
+const toastInfo = page => page.evaluate(() => { const t = document.getElementById('toast'); return { show: t.classList.contains('show'), text: t.querySelector('.toast-msg')?.textContent || '', action: t.querySelector('.toast-action')?.textContent || '' }; });
+async function touchSwipe(page, cdp, x0, y0, x1, y1, steps = 8) {
+  await cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x: x0, y: y0 }] });
+  for (let i = 1; i <= steps; i++) {
+    await cdp.send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: [{ x: x0 + (x1 - x0) * i / steps, y: y0 + (y1 - y0) * i / steps }] });
+    await page.waitForTimeout(16);
+  }
+  await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+  await page.waitForTimeout(350);
+}
+ASSERT.phase6 = async H => {
+  const fs = require('fs');
+  const src = fs.readFileSync(require('path').join(H.ROOT, 'assets/js/app.js'), 'utf8');
+  const nConfirm = (src.match(/confirm\(/g) || []).length;
+  H.check('P6 grep "confirm(" in app.js = 0', nConfirm === 0, 'count=' + nConfirm);
+
+  const ctx = await H.newContext('phone');
+  const page = await H.newPage(ctx);
+  await H.go(page, 'transactions');
+  // Transaction: delete → Undo restores same position & data
+  const before = await page.evaluate(() => ({ i: 7, tx: JSON.stringify(S.transactions[7]), n: S.transactions.length, id: S.transactions[7].id }));
+  await page.evaluate(id => deleteTx(id), before.id); await page.waitForTimeout(150);
+  let ti = await toastInfo(page);
+  const gone = await page.evaluate(id => !S.transactions.some(t => t.id === id) && !document.querySelector(`.tx-swipe[data-id="${id}"]`), before.id);
+  H.check('P6 tx delete is immediate (no native dialog) and toast offers Undo', gone && ti.show && ti.text === 'Deleted' && ti.action === 'Undo', JSON.stringify(ti));
+  await page.click('#toast .toast-action'); await page.waitForTimeout(200);
+  const back = await page.evaluate(b => ({ same: JSON.stringify(S.transactions[b.i]) === b.tx, n: S.transactions.length, card: !!document.querySelector(`.tx-swipe[data-id="${b.id}"]`), saved: JSON.parse(localStorage.getItem('jns_tx')).some(t => t.id === b.id) }), before);
+  H.check('P6 Undo restores tx at same index with same data (+persisted, re-rendered)', back.same && back.n === before.n && back.card && back.saved, JSON.stringify(back));
+  await page.evaluate(id => deleteTx(id), before.id);
+  await page.reload({ waitUntil: 'load' }); await H.settle(page);
+  H.check('P6 without Undo the tx stays deleted after reload', await page.evaluate(id => !S.transactions.some(t => t.id === id) && S.transactions.length === 19, before.id));
+
+  // Toast timing: an earlier toast's timer must not cut the 5s Undo toast short
+  await page.evaluate(() => toast('first', 'info')); await page.waitForTimeout(1500);
+  await page.evaluate(() => { const g = S.goals; }); // no-op
+  // Goal
+  await page.evaluate(() => { S.goals.push({ id: 'g1', catId: S.categories[0].id, limit: 1000 }, { id: 'g2', catId: S.categories[1].id, limit: 500 }); persist(); });
+  await H.go(page, 'goals');
+  const g0 = await page.evaluate(() => JSON.stringify(S.goals));
+  await page.evaluate(() => deleteGoal('g1')); await page.waitForTimeout(1300);
+  ti = await toastInfo(page);
+  H.check('P6 Undo toast still visible 1.3s later (old toast timer cleared)', ti.show && ti.action === 'Undo', JSON.stringify(ti));
+  H.check('P6 goal removed + goals page re-rendered', await page.evaluate(() => !S.goals.some(g => g.id === 'g1') && document.querySelectorAll('#goalsList .goal-card').length === 1));
+  await page.click('#toast .toast-action'); await page.waitForTimeout(200);
+  H.check('P6 goal Undo restores order + data', await page.evaluate(g0 => JSON.stringify(S.goals) === g0 && document.querySelectorAll('#goalsList .goal-card').length === 2, g0));
+  // Category
+  await H.go(page, 'settings');
+  const c0 = await page.evaluate(() => ({ json: JSON.stringify(S.categories), id: S.categories[3].id, name: S.categories[3].name }));
+  await page.evaluate(id => deleteCat(id), c0.id); await page.waitForTimeout(150);
+  H.check('P6 category removed from list', await page.evaluate(c => !S.categories.some(x => x.id === c.id) && !document.getElementById('catList').innerText.includes(c.name), c0));
+  await page.click('#toast .toast-action'); await page.waitForTimeout(200);
+  H.check('P6 category Undo restores exact array + list', await page.evaluate(c => JSON.stringify(S.categories) === c.json && document.getElementById('catList').innerText.includes(c.name), c0));
+  // Needs + wants
+  const nw = await page.evaluate(async () => {
+    const n0 = JSON.stringify(S.needsItems), w0 = JSON.stringify(S.wantsItems);
+    deleteNeedsItem(S.needsItems[1].id); const nDel = S.needsItems.length; document.querySelector('#toast .toast-action').click();
+    deleteWantsItem(S.wantsItems[0].id); const wDel = S.wantsItems.length; document.querySelector('#toast .toast-action').click();
+    return { needs: nDel === 2 && JSON.stringify(S.needsItems) === n0, wants: wDel === 1 && JSON.stringify(S.wantsItems) === w0 };
+  });
+  H.check('P6 needs & wants delete + Undo restore exactly', nw.needs && nw.wants, JSON.stringify(nw));
+
+  // Clear-all: in-app modal, Cancel keeps data, confirm clears
+  await page.evaluate(() => { clearAllData(); }); await page.waitForTimeout(200);
+  const cm = await page.evaluate(() => ({ open: document.getElementById('confirmModal').classList.contains('open'), ok: document.getElementById('confirmOk').innerText.trim(), title: document.getElementById('confirmTitle').innerText.trim() }));
+  H.check('P6 Clear All opens the in-app confirm modal ("Delete everything")', cm.open && cm.ok === 'Delete everything', JSON.stringify(cm));
+  await H.shot(page, 'confirm-clear');
+  await page.click('#confirmCancel'); await page.waitForTimeout(200);
+  H.check('P6 Cancel keeps the data', await page.evaluate(() => S.transactions.length === 19 && !document.getElementById('confirmModal').classList.contains('open')));
+  await page.evaluate(() => { clearAllData(); }); await page.waitForTimeout(150);
+  await page.click('#confirmOk'); await page.waitForTimeout(300);
+  H.check('P6 confirming clears all data', await page.evaluate(() => S.transactions.length === 0 && !localStorage.getItem('jns_tx')));
+  // Drive restore asks first (no network call when cancelled)
+  await page.evaluate(() => { gdriveToken = 'test'; gdriveRestore(); }); await page.waitForTimeout(150);
+  const dr = await page.evaluate(() => ({ open: document.getElementById('confirmModal').classList.contains('open'), ok: document.getElementById('confirmOk').innerText.trim() }));
+  H.check('P6 Drive restore uses the in-app confirm ("Restore")', dr.open && dr.ok === 'Restore', JSON.stringify(dr));
+  await page.click('#confirmCancel'); await page.evaluate(() => { gdriveToken = null; });
+  H.reportErrors(page, 'P6 phone (undo/confirm)');
+  await ctx.close();
+
+  // Swipe (real touch events via CDP)
+  const sctx = await H.newContext('phone');
+  const sp = await H.newPage(sctx);
+  const cdp = await sctx.newCDPSession(sp);
+  await H.go(sp, 'transactions');
+  const rowBox = async i => sp.evaluate(i => { const r = document.querySelectorAll('#txCards .tx-swipe')[i].getBoundingClientRect(); return { x: r.left, y: r.top, w: r.width, h: r.height }; }, i);
+  let b = await rowBox(1);
+  await touchSwipe(sp, cdp, b.x + b.w - 30, b.y + b.h / 2, b.x + b.w - 230, b.y + b.h / 2 + 6);
+  const sw1 = await sp.evaluate(() => { const s = document.querySelectorAll('#txCards .tx-swipe')[1]; const d = s.querySelector('.tx-act-del').getBoundingClientRect(); const hit = document.elementFromPoint(d.left + d.width / 2, d.top + d.height / 2); return { open: s.classList.contains('open'), delVisible: !!hit && !!hit.closest('.tx-act-del'), modal: document.getElementById('txModal').classList.contains('open') }; });
+  H.check('P6 swipe left reveals Delete (visible, hit-testable), no edit modal', sw1.open && sw1.delVisible && !sw1.modal, JSON.stringify(sw1));
+  await H.shot(sp, 'swipe-open');
+  // Only one open at a time
+  b = await rowBox(3);
+  await touchSwipe(sp, cdp, b.x + b.w - 30, b.y + b.h / 2, b.x + b.w - 230, b.y + b.h / 2);
+  H.check('P6 only one row open at a time', await sp.evaluate(() => { const o = document.querySelectorAll('#txCards .tx-swipe.open'); return o.length === 1 && o[0] === document.querySelectorAll('#txCards .tx-swipe')[3]; }));
+  // Tap elsewhere closes it without opening the editor
+  b = await rowBox(6);
+  await sp.touchscreen.tap(b.x + 100, b.y + b.h / 2); await sp.waitForTimeout(300);
+  H.check('P6 tapping elsewhere closes the open row (no editor)', await sp.evaluate(() => document.querySelectorAll('#txCards .tx-swipe.open').length === 0 && !document.getElementById('txModal').classList.contains('open')));
+  // Vertical drag does not open a row
+  b = await rowBox(2);
+  await touchSwipe(sp, cdp, b.x + 200, b.y + b.h / 2, b.x + 185, b.y + b.h / 2 - 120);
+  H.check('P6 vertical drag does not open a row', await sp.evaluate(() => document.querySelectorAll('#txCards .tx-swipe.open').length === 0));
+  // Swipe → Delete button → removed + Undo
+  b = await rowBox(1);
+  const delId = await sp.evaluate(() => document.querySelectorAll('#txCards .tx-swipe')[1].dataset.id);
+  await touchSwipe(sp, cdp, b.x + b.w - 30, b.y + b.h / 2, b.x + b.w - 230, b.y + b.h / 2);
+  await sp.tap(`.tx-swipe[data-id="${delId}"] .tx-act-del`); await sp.waitForTimeout(250);
+  const sd = await sp.evaluate(id => ({ gone: !S.transactions.some(t => t.id === id), undo: document.querySelector('#toast .toast-action')?.textContent }), delId);
+  H.check('P6 swipe Delete removes the tx with an Undo toast', sd.gone && sd.undo === 'Undo', JSON.stringify(sd));
+  await sp.waitForTimeout(5300);
+  H.check('P6 Undo toast auto-hides after ~5s', !(await toastInfo(sp)).show);
+  // Swipe → Edit
+  b = await rowBox(0);
+  await touchSwipe(sp, cdp, b.x + b.w - 30, b.y + b.h / 2, b.x + b.w - 230, b.y + b.h / 2);
+  const editId = await sp.evaluate(() => document.querySelectorAll('#txCards .tx-swipe')[0].dataset.id);
+  await sp.tap(`.tx-swipe[data-id="${editId}"] .tx-act-edit`); await sp.waitForTimeout(250);
+  H.check('P6 swipe Edit opens the editor for that tx', await sp.evaluate(id => document.getElementById('txModal').classList.contains('open') && editTxId === id, editId));
+  await sp.evaluate(() => closeTxModal());
+  // Plain tap still opens edit
+  b = await rowBox(2); await sp.waitForTimeout(450);
+  await sp.touchscreen.tap(b.x + 120, b.y + b.h / 2); await sp.waitForTimeout(250);
+  H.check('P6 plain tap on a card still opens edit', await sp.evaluate(() => document.getElementById('txModal').classList.contains('open') && !!editTxId));
+  await sp.evaluate(() => closeTxModal());
+  H.reportErrors(sp, 'P6 phone (swipe)');
+  await sctx.close();
+};
+
 // ───────────── main ─────────────
 (async () => {
   await startServer();

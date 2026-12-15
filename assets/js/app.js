@@ -86,10 +86,57 @@ function esc(s){return String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&l
 // Local calendar date as YYYY-MM-DD (toISOString() is UTC and gives yesterday before 8am in PH)
 function ymd(d){d=d||getNow();return d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0')+'-'+String(d.getDate()).padStart(2,'0')}
 
-function toast(msg,type='info'){
+// toast(msg, type) still works as before; opts = {actionLabel, onAction, duration} adds e.g. an Undo button
+let _toastTimer=null;
+function toast(msg,type='info',opts={}){
   const t=document.getElementById('toast');
-  t.innerHTML=`<i class="bi bi-${type==='success'?'check-circle-fill':type==='error'?'x-circle-fill':'info-circle-fill'}" style="color:${type==='success'?'var(--green)':type==='error'?'var(--red)':'var(--accent)'}"></i> ${msg}`;
-  t.classList.add('show');setTimeout(()=>t.classList.remove('show'),2600);
+  clearTimeout(_toastTimer); // a previous toast's timer must not hide this one early
+  t.innerHTML=`<i class="bi bi-${type==='success'?'check-circle-fill':type==='error'?'x-circle-fill':'info-circle-fill'}" style="color:${type==='success'?'var(--green)':type==='error'?'var(--red)':'var(--accent)'}"></i> <span class="toast-msg">${msg}</span>`;
+  t.onclick=null;t.classList.remove('has-action');
+  const hide=()=>{clearTimeout(_toastTimer);t.classList.remove('show');};
+  if(opts.actionLabel){
+    const b=document.createElement('button');
+    b.className='toast-action';b.type='button';b.textContent=opts.actionLabel;
+    b.onclick=e=>{e.stopPropagation();hide();if(opts.onAction)opts.onAction();};
+    t.appendChild(b);t.classList.add('has-action');
+    t.onclick=hide; // tapping the rest of the toast just dismisses it
+  }
+  t.classList.add('show');
+  _toastTimer=setTimeout(hide,opts.duration||(opts.actionLabel?5000:2600));
+}
+// Re-render whatever is on screen after an undo (without resetting the page's filters)
+function refreshCurrentPage(){
+  renderTransactions();renderDashboard();
+  const p=document.querySelector('.page.active')?.id;
+  if(p==='page-calendar')renderCalendar();
+  if(p==='page-split')renderSplit();
+  if(p==='page-goals')renderGoals();
+  if(p==='page-reports')renderReports();
+  if(p==='page-settings'){renderCatList();renderNeedsList();renderWantsList();if(typeof renderFavList==='function')renderFavList();}
+}
+// Delete-now + "Deleted · Undo": restore() puts back exactly what was removed
+function undoToast(msg,restore,after){
+  toast(msg,'success',{actionLabel:'Undo',onAction:()=>{restore();persist();refreshCurrentPage();if(after)after();toast('Restored','success');}});
+}
+// Remove S[key][i] and return an undo function that re-inserts the same object at the same index.
+// Looks the array up on S again at undo time (some code replaces S.transactions with .filter()).
+function spliceWithUndo(key,i){
+  const item=S[key].splice(i,1)[0];
+  return()=>{const a=S[key];a.splice(Math.min(i,a.length),0,item);};
+}
+// In-app confirm dialog (replaces the native browser pop-up for destructive bulk actions). Resolves true/false.
+let _confirmResolve=null;
+function confirmDialog({title,message,okLabel='Delete',icon='bi-exclamation-triangle-fill'}){
+  document.getElementById('confirmTitle').innerHTML=`<i class="bi ${icon}" style="color:var(--red)"></i> ${esc(title)}`;
+  document.getElementById('confirmMsg').textContent=message;
+  document.getElementById('confirmOk').innerHTML=`<i class="bi bi-check-lg"></i> ${esc(okLabel)}`;
+  document.getElementById('confirmModal').classList.add('open');
+  if(_confirmResolve)_confirmResolve(false);
+  return new Promise(res=>{_confirmResolve=res;});
+}
+function closeConfirmDialog(ok){
+  document.getElementById('confirmModal').classList.remove('open');
+  const r=_confirmResolve;_confirmResolve=null;if(r)r(!!ok);
 }
 
 // "New version ready" bar — called from the service worker script in index.html
@@ -886,9 +933,10 @@ function proceedAnyway(){
   commitSaveTx();
 }
 function deleteTx(id){
-  if(!confirm('Delete this transaction?'))return;
-  S.transactions=S.transactions.filter(t=>t.id!==id);
-  persist();renderTransactions();renderDashboard();toast('Deleted','success');
+  const i=S.transactions.findIndex(t=>t.id===id);if(i<0)return;
+  const restore=spliceWithUndo('transactions',i);
+  persist();renderTransactions();renderDashboard();
+  undoToast('Deleted',restore);
 }
 function fillTxFilters(){
   const sel=document.getElementById('txFilterCat');
@@ -1008,6 +1056,10 @@ function catTint(color){return/^#[0-9a-f]{6}$/i.test(color||'')?color+'1F':'var(
 function txCardRow(t){
   const cat=getCat(t.catId);const inc=t.type==='income';
   return`<div class="tx-swipe" data-id="${esc(t.id)}">
+    <div class="tx-actions">
+      <button type="button" class="tx-act tx-act-edit" onclick="swipeAction('edit','${esc(t.id)}')"><i class="bi bi-pencil"></i><span>Edit</span></button>
+      <button type="button" class="tx-act tx-act-del" onclick="swipeAction('delete','${esc(t.id)}')"><i class="bi bi-trash3"></i><span>Delete</span></button>
+    </div>
     <div class="tx-row" onclick="onTxRowTap('${esc(t.id)}')">
       <div class="tx-row-icon" style="background:${esc(catTint(cat.color))}"><i class="bi ${esc(cat.icon)}" style="color:${esc(cat.color)}"></i></div>
       <div class="tx-row-main"><div class="tx-row-desc">${esc(t.desc)}</div><div class="tx-row-cat">${esc(cat.name)}</div></div>
@@ -1017,6 +1069,7 @@ function txCardRow(t){
 }
 function renderTxCards(txs){
   const el=document.getElementById('txCards');if(!el)return;
+  _swipeOpen=null;
   const groups=[];
   txs.forEach(t=>{const g=groups[groups.length-1];if(g&&g.date===t.date)g.items.push(t);else groups.push({date:t.date,items:[t]});});
   el.innerHTML=groups.map(g=>{
@@ -1027,7 +1080,52 @@ function renderTxCards(txs){
     </div>`;
   }).join('');
 }
-function onTxRowTap(id){openTxModal(id)}
+// ── Swipe left on a card → Edit / Delete (touch only; vertical scrolling is never blocked) ──
+const SWIPE_W=144; // two 72px action buttons
+let _swipe=null,_swipeOpen=null,_swipeClosedAt=0;
+function openSwipe(sw){if(_swipeOpen&&_swipeOpen!==sw)closeSwipe();sw.classList.add('open');_swipeOpen=sw;}
+function closeSwipe(sw){sw=sw||_swipeOpen;if(!sw)return;sw.classList.remove('open');if(_swipeOpen===sw)_swipeOpen=null;}
+function swipeAction(action,id){closeSwipe();if(action==='edit')openTxModal(id);else deleteTx(id);}
+function onTxRowTap(id){
+  // A tap that just closed an open row (or that ended a swipe) must not also open the editor
+  if(performance.now()-_swipeClosedAt<400)return; // monotonic clock (not affected by the test-date override)
+  if(_swipeOpen){closeSwipe();return;}
+  openTxModal(id);
+}
+function initTxSwipe(){
+  const root=document.getElementById('txCards');if(!root)return;
+  root.addEventListener('touchstart',e=>{
+    if(e.touches.length!==1||e.target.closest('.tx-actions'))return;
+    const sw=e.target.closest('.tx-swipe');if(!sw)return;
+    _swipe={sw,row:sw.querySelector('.tx-row'),x0:e.touches[0].clientX,y0:e.touches[0].clientY,base:sw.classList.contains('open')?-SWIPE_W:0,lock:null,dx:0};
+  },{passive:true});
+  root.addEventListener('touchmove',e=>{
+    if(!_swipe)return;
+    const dx=e.touches[0].clientX-_swipe.x0,dy=e.touches[0].clientY-_swipe.y0;
+    if(!_swipe.lock){
+      if(Math.abs(dx)<8&&Math.abs(dy)<8)return;
+      _swipe.lock=Math.abs(dx)>Math.abs(dy)?'x':'y'; // lock to horizontal only when |dx| > |dy|
+      if(_swipe.lock==='x'){if(_swipeOpen&&_swipeOpen!==_swipe.sw)closeSwipe();_swipe.row.style.transition='none';}
+    }
+    if(_swipe.lock!=='x')return;
+    e.preventDefault();
+    _swipe.dx=dx;
+    _swipe.row.style.transform=`translateX(${Math.max(-SWIPE_W-30,Math.min(0,_swipe.base+dx))}px)`;
+  },{passive:false});
+  const end=()=>{
+    if(!_swipe)return;const s=_swipe;_swipe=null;
+    if(s.lock!=='x')return;
+    s.row.style.transition='';s.row.style.transform='';
+    if(s.base+s.dx<-SWIPE_W/2)openSwipe(s.sw);else closeSwipe(s.sw);
+    _swipeClosedAt=performance.now();
+  };
+  root.addEventListener('touchend',end);root.addEventListener('touchcancel',end);
+  // Tapping anywhere outside the open row's buttons closes it
+  document.addEventListener('touchstart',e=>{
+    if(!_swipeOpen||_swipeOpen.querySelector('.tx-actions').contains(e.target))return;
+    closeSwipe();_swipeClosedAt=performance.now();
+  },{passive:true,capture:true});
+}
 
 // ════════════════════════════════
 //  CALENDAR
@@ -1131,11 +1229,11 @@ function openCalDayModal(dateStr){
 }
 function closeCalDayModal(){document.getElementById('calDayModal').classList.remove('open');}
 function calDeleteTx(id,dateStr){
-  if(!confirm('Delete this transaction?'))return;
-  S.transactions=S.transactions.filter(t=>t.id!==id);
+  const i=S.transactions.findIndex(t=>t.id===id);if(i<0)return;
+  const restore=spliceWithUndo('transactions',i);
   persist();renderTransactions();renderDashboard();renderCalendar();
   openCalDayModal(dateStr); // refresh the modal in place
-  toast('Deleted','success');
+  undoToast('Deleted',restore,()=>{renderCalendar();if(document.getElementById('calDayModal').classList.contains('open'))openCalDayModal(dateStr);});
 }
 
 // ════════════════════════════════
@@ -1327,8 +1425,9 @@ function saveGoal(){
   persist();closeGoalModal();renderGoals();toast('Goal saved','success');
 }
 function deleteGoal(id){
-  if(!confirm('Delete this goal?'))return;
-  S.goals=S.goals.filter(g=>g.id!==id);persist();renderGoals();toast('Deleted','success');
+  const i=S.goals.findIndex(g=>g.id===id);if(i<0)return;
+  const restore=spliceWithUndo('goals',i);
+  persist();renderGoals();undoToast('Goal deleted',restore);
 }
 function renderGoals(){
   const el=document.getElementById('goalsList');
@@ -1683,8 +1782,10 @@ function saveCat(){
   persist();closeCatModal();renderCatList();toast('Category saved','success');
 }
 function deleteCat(id){
-  if(!confirm('Delete this category?'))return;
-  S.categories=S.categories.filter(c=>c.id!==id);persist();renderCatList();toast('Deleted','success');
+  // Only the category itself is removed (transactions/goals keep their catId), so that's all Undo restores
+  const i=S.categories.findIndex(c=>c.id===id);if(i<0)return;
+  const restore=spliceWithUndo('categories',i);
+  persist();renderCatList();undoToast('Category deleted',restore);
 }
 function renderCatList(){
   document.getElementById('catList').innerHTML=sortedCats().map(c=>`
@@ -1720,8 +1821,9 @@ function saveNeedsItem(){
   persist();closeNeedsModal();renderNeedsList();toast('Saved','success');
 }
 function deleteNeedsItem(id){
-  if(!confirm('Delete?'))return;
-  S.needsItems=S.needsItems.filter(n=>n.id!==id);persist();renderNeedsList();toast('Deleted','success');
+  const i=S.needsItems.findIndex(n=>n.id===id);if(i<0)return;
+  const restore=spliceWithUndo('needsItems',i);
+  persist();renderNeedsList();undoToast('Deleted',restore);
 }
 function toggleNeeds(id){
   const i=S.needsItems.findIndex(n=>n.id===id);S.needsItems[i].active=!S.needsItems[i].active;persist();renderNeedsList();
@@ -1771,8 +1873,9 @@ function saveWantsItem(){
   persist();closeWantsModal();renderWantsList();toast('Saved','success');
 }
 function deleteWantsItem(id){
-  if(!confirm('Delete?'))return;
-  S.wantsItems=S.wantsItems.filter(w=>w.id!==id);persist();renderWantsList();toast('Deleted','success');
+  const i=S.wantsItems.findIndex(w=>w.id===id);if(i<0)return;
+  const restore=spliceWithUndo('wantsItems',i);
+  persist();renderWantsList();undoToast('Deleted',restore);
 }
 function toggleWants(id){
   const i=S.wantsItems.findIndex(w=>w.id===id);S.wantsItems[i].active=!S.wantsItems[i].active;persist();renderWantsList();
@@ -1909,8 +2012,9 @@ function importData(e){
   r.onload=ev=>{try{const imp=JSON.parse(ev.target.result);if(!imp.transactions)throw 0;S=imp;persist();navigate('dashboard');toast('Data imported','success');}catch{toast('Invalid backup file','error');}};
   r.readAsText(file);
 }
-function clearAllData(){
-  if(!confirm('Delete ALL data permanently?'))return;
+async function clearAllData(){
+  const ok=await confirmDialog({title:'Delete all data?',message:'This permanently deletes every transaction, category, goal and setting stored on this device. It cannot be undone — export a backup first if you might need it.',okLabel:'Delete everything'});
+  if(!ok)return;
   localStorage.clear();S=loadState();navigate('dashboard');toast('All data cleared');
 }
 
@@ -2035,7 +2139,8 @@ async function gdriveSyncNow(){
 
 async function gdriveRestore(){
   if(!gdriveToken){toast('Connect Google Drive first','error');return;}
-  if(!confirm('Restore data from Google Drive? This will overwrite your current local data.'))return;
+  const ok=await confirmDialog({title:'Restore from Google Drive?',message:'This will overwrite your current local data on this device with the copy saved in Google Drive.',okLabel:'Restore',icon:'bi-cloud-arrow-down-fill'});
+  if(!ok)return;
   const btn=document.getElementById('gdriveRestoreBtn');
   btn.disabled=true;btn.innerHTML='<i class="bi bi-arrow-repeat spin"></i> Restoring...';
   try{
@@ -2181,6 +2286,7 @@ if(navigator.storage&&navigator.storage.persist){
   navigator.storage.persist().then(r=>console.log('Persistent storage:',r)).catch(()=>{});
 }
 applyDark();
+initTxSwipe();
 initDashFilters();
 renderDashboard();
 // Check for cutoff rollover after a short delay so the UI is ready
