@@ -8,3 +8,9 @@ Started: 2026-12-15 10:04:08 +0800
 - `git status`: clean on `main`.
 - Created branch `feature/iphone-pwa`.
 - Note: **Python is not installed** (only the Microsoft Store stub). Using the Node fallback (Node v24): `sharp` for icons, Playwright (JS) for the offline test.
+
+## Phase 1 — App icons: PASS
+- Created `tools/make-icons.js` (Node + sharp, the fallback for Pillow). It renders an SVG of the spec at 4× and downscales with Lanczos3, flattened to RGB.
+- Output in `assets/icons/`: apple-touch-icon 180, icon-192, icon-512, icon-maskable-512, favicon-32.
+- Self-test: sharp metadata shows all 5 files at their exact sizes, 3 channels, no alpha. I looked at icon-512 and the white wallet sits centered on the blue gradient.
+- To rerun: `npm i sharp` then `node tools/make-icons.js` (sharp was installed outside the repo, so it doesn't end up in a commit).
