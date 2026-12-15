@@ -244,6 +244,7 @@ ASSERT.phase3 = async H => {
   H.check('P3 More opens the sidebar', await page.evaluate(() => document.getElementById('sidebar').classList.contains('open')));
   await page.evaluate(() => closeSidebar());
   H.check('P3 topbar Add button hidden on phone', await page.evaluate(() => getComputedStyle(document.getElementById('topbarAddBtn')).display === 'none'));
+  H.check('P3 burger menu button hidden on phone (More replaces it)', await page.evaluate(() => getComputedStyle(document.querySelector('.menu-btn')).display === 'none'));
   // Long page: last element scrolls fully above the tab bar
   await H.go(page, 'transactions');
   const clear = await page.evaluate(async () => {

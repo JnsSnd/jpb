@@ -235,3 +235,8 @@ Plus `tools/shots/baseline/` (16 PNGs) and `tools/shots/final/` (37 PNGs). Untou
 8. The phone dashboard still shows the "Dashboard" heading under the identical topbar title. Hide it on phones to save another ~50px?
 
 **Branch NOT pushed. Review screenshots → merge into main → push → open the app on iPhone online once.**
+
+## Follow-up — Hide burger menu on phones: PASS (156/156)
+- Requested by JNS: at ≤640px the topbar burger (`.menu-btn`) is hidden, because the tab bar's **More** opens the same sidebar. Added inside the tab-bar media block, so the original rule is untouched; desktop never showed the burger, so it is unaffected.
+- New check: "burger menu button hidden on phone". Full regression `--phase final` → 156/156. `tools/shots/final/` refreshed.
+- No cache bump needed: v2 has not been deployed yet, so this ships inside `jns-budget-v2`.
