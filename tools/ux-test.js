@@ -219,6 +219,50 @@ ASSERT.phase2 = async H => {
   await ctx.close();
 };
 
+ASSERT.phase3 = async H => {
+  const ctx = await H.newContext('phone');
+  const page = await H.newPage(ctx);
+  const bar = await page.evaluate(() => { const b = document.getElementById('tabbar'); const r = b.getBoundingClientRect(); const cs = getComputedStyle(b); return { display: cs.display, position: cs.position, top: r.top, bottom: r.bottom, h: r.height }; });
+  H.check('P3 tab bar visible & fixed at bottom', bar.display === 'flex' && bar.position === 'fixed' && Math.round(bar.bottom) === 844, JSON.stringify(bar));
+  for (const tab of ['transactions', 'calendar', 'dashboard']) {
+    await page.click(`.tab-item[data-tab="${tab}"]`); await H.settle(page, 350);
+    const st = await page.evaluate(t => ({ page: document.getElementById('page-' + t).classList.contains('active'), tab: document.querySelector(`.tab-item[data-tab="${t}"]`).classList.contains('active'), n: document.querySelectorAll('.tab-item.active').length }), tab);
+    H.check(`P3 tap "${tab}" tab switches page + active state`, st.page && st.tab && st.n === 1, JSON.stringify(st));
+  }
+  await H.go(page, 'goals');
+  H.check('P3 More-only page (goals) makes "More" active', await page.evaluate(() => document.querySelector('.tab-item[data-tab="more"]').classList.contains('active')));
+  await page.click('#tabAddBtn'); await H.settle(page, 300);
+  H.check('P3 ➕ opens Add Transaction modal', await page.evaluate(() => document.getElementById('txModal').classList.contains('open') && document.getElementById('txModalTitle').textContent === 'Add Transaction'));
+  await page.evaluate(() => closeTxModal());
+  await page.click('.tab-item[data-tab="more"]'); await H.settle(page, 350);
+  H.check('P3 More opens the sidebar', await page.evaluate(() => document.getElementById('sidebar').classList.contains('open')));
+  await page.evaluate(() => closeSidebar());
+  H.check('P3 topbar Add button hidden on phone', await page.evaluate(() => getComputedStyle(document.getElementById('topbarAddBtn')).display === 'none'));
+  // Long page: last element scrolls fully above the tab bar
+  await H.go(page, 'transactions');
+  const clear = await page.evaluate(async () => {
+    const m = document.querySelector('.main'); m.scrollTop = m.scrollHeight; await new Promise(r => setTimeout(r, 200));
+    const els = [...document.querySelectorAll('#page-transactions > *')].filter(e => e.offsetParent);
+    const last = els[els.length - 1].getBoundingClientRect().bottom;
+    return { last, barTop: document.getElementById('tabbar').getBoundingClientRect().top };
+  });
+  H.check('P3 end of long page clears the tab bar', clear.last <= clear.barTop, JSON.stringify(clear));
+  // toast is lifted above the bar
+  await page.evaluate(() => toast('hello', 'info')); await page.waitForTimeout(400);
+  const tb = await page.evaluate(() => ({ toast: document.getElementById('toast').getBoundingClientRect().bottom, barTop: document.getElementById('tabbar').getBoundingClientRect().top }));
+  H.check('P3 toast sits above the tab bar', tb.toast <= tb.barTop, JSON.stringify(tb));
+  await H.shot(page, 'tabbar-transactions-end');
+  H.reportErrors(page, 'P3 phone');
+  await ctx.close();
+
+  const dctx = await H.newContext('desktop');
+  const dpage = await H.newPage(dctx);
+  H.check('P3 desktop: tab bar hidden', await dpage.evaluate(() => getComputedStyle(document.getElementById('tabbar')).display === 'none'));
+  H.check('P3 desktop: topbar Add button visible', await dpage.evaluate(() => getComputedStyle(document.getElementById('topbarAddBtn')).display !== 'none'));
+  H.reportErrors(dpage, 'P3 desktop');
+  await dctx.close();
+};
+
 // ───────────── main ─────────────
 (async () => {
   await startServer();

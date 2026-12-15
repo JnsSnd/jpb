@@ -122,3 +122,10 @@ Started: 2026-12-15 10:22:10 +0800
 ## Phase 2 — "Update available" notice: PASS (32/32 cumulative)
 - `index.html` SW script records whether the page had a controller at load. On `controllerchange` after such a load it calls `showUpdateBar()`: a fixed "New version ready" bar with **Refresh** (`location.reload()`) and ✕, above the safe area. On `visibilitychange` → visible it calls `registration.update()`, at most once per 60 min. `sw.js` is unchanged (still skipWaiting + clients.claim; CACHE_VERSION still v1).
 - Tests (SW enabled, real clock): no bar on first-ever load or a plain reload. The test server then served a `sw.js` with an extra comment (in memory only; the file on disk is untouched) and called `update()`: the bar appears. Refresh reloads into a page with no bar. ✕ dismisses. Two visibilitychange events → exactly 1 `update()` call. Screenshot: `tools/shots/phase2/phone-update-bar.png`.
+
+## Phase 3 — Bottom tab bar: PASS (46/46 cumulative)
+- `index.html`: `<nav class="tabbar">` with Dashboard / Transactions / raised ➕ (`openTxModal()`) / Calendar / More (`toggleSidebar()`). Topbar Add button got `id="topbarAddBtn"`.
+- `navigate()` also sets the active tab. Pages that live only in the sidebar (Budget Rule, Goals, Reports, Settings) light up **More**.
+- CSS (≤640px only): 60px + safe-area bar, translucent `--surface` with blur (falls back to solid on browsers without `color-mix`), 56px accent ➕ with `--shadow-lg`. The topbar Add button is hidden. `.main` bottom padding clears the bar. Toast and update bar are lifted above it. Desktop: `.tabbar{display:none}`.
+- **Bug found and fixed:** the hidden toast (opacity 0, shifted 60px down) sat on top of the tab bar and swallowed taps. Added `.toast{pointer-events:none}` / `.toast.show{pointer-events:auto}`. That doesn't change anything visually on desktop.
+- Tests: bar fixed at the bottom (784–844). Each tab switches page + active state. Goals → More active. ➕ opens the modal. More opens the sidebar. Topbar Add hidden. End of the transactions page at y=760 < bar top 784. Toast above the bar. Desktop: bar hidden, Add button visible, 6 pages 0.000% different from the baseline.

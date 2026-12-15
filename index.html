@@ -86,7 +86,7 @@
       <button class="menu-btn" onclick="toggleSidebar()"><i class="bi bi-list"></i></button>
       <span class="topbar-title" id="topbarTitle">Dashboard</span>
       <div class="topbar-actions">
-        <button class="btn btn-primary btn-sm" onclick="openTxModal()">
+        <button class="btn btn-primary btn-sm" id="topbarAddBtn" onclick="openTxModal()">
           <i class="bi bi-plus-lg"></i> Add Transaction
         </button>
       </div>
@@ -615,6 +615,15 @@
     </main>
   </div>
 </div>
+
+<!-- ═══ BOTTOM TAB BAR (phones only, ≤640px) ═══ -->
+<nav class="tabbar" id="tabbar" aria-label="Main">
+  <button class="tab-item active" data-tab="dashboard" onclick="navigate('dashboard')"><i class="bi bi-grid-1x2"></i><span>Dashboard</span></button>
+  <button class="tab-item" data-tab="transactions" onclick="navigate('transactions')"><i class="bi bi-arrow-left-right"></i><span>Transactions</span></button>
+  <div class="tab-add-slot"><button class="tab-add" id="tabAddBtn" onclick="openTxModal()" aria-label="Add transaction"><i class="bi bi-plus-lg"></i></button></div>
+  <button class="tab-item" data-tab="calendar" onclick="navigate('calendar')"><i class="bi bi-calendar3"></i><span>Calendar</span></button>
+  <button class="tab-item" data-tab="more" onclick="toggleSidebar()"><i class="bi bi-three-dots"></i><span>More</span></button>
+</nav>
 
 <!-- ═══ TRANSACTION MODAL ═══ -->
 <div class="modal-overlay" id="txModal">

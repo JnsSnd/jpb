@@ -552,6 +552,9 @@ function navigate(page){
   document.getElementById('page-'+page).classList.add('active');
   document.querySelectorAll('.nav-item').forEach(n=>{if(n.getAttribute('onclick')?.includes("'"+page+"'"))n.classList.add('active')});
   document.getElementById('topbarTitle').textContent=PAGE_TITLES[page]||page;
+  // Bottom tab bar (phones): pages that only live in the sidebar light up "More"
+  const tabKey=['dashboard','transactions','calendar'].includes(page)?page:'more';
+  document.querySelectorAll('.tab-item').forEach(t=>t.classList.toggle('active',t.dataset.tab===tabKey));
   closeSidebar();
   if(page==='dashboard'){initDashFilters();renderDashboard();}
   if(page==='transactions'){fillTxFilters();renderTransactions();}
