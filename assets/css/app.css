@@ -462,3 +462,11 @@ html,body{overscroll-behavior:none;-webkit-tap-highlight-color:transparent;}
   .backup-banner-actions{width:100%;}
   .backup-banner-actions .btn{flex:1;justify-content:center;}
 }
+/* "New version ready" bar */
+.update-bar{position:fixed;left:50%;bottom:calc(24px + env(safe-area-inset-bottom,0px));transform:translate(-50%,20px);z-index:9998;display:none;align-items:center;gap:10px;padding:10px 10px 10px 16px;background:var(--surface);color:var(--text);border:1px solid var(--border);border-radius:var(--radius);box-shadow:var(--shadow-lg);font-size:13px;font-weight:500;opacity:0;transition:opacity .25s,transform .25s;}
+.update-bar.show{display:flex;opacity:1;transform:translate(-50%,0);}
+.update-bar-icon{color:var(--accent);font-size:16px;}
+.update-bar-text{flex:1;white-space:nowrap;}
+.update-bar-close{background:none;border:none;cursor:pointer;color:var(--text3);font-size:14px;padding:6px;border-radius:6px;display:flex;}
+.update-bar-close:hover{color:var(--text);background:var(--surface2);}
+@media(max-width:640px){.update-bar{left:16px;right:16px;transform:translateY(20px);}.update-bar.show{transform:none;}}

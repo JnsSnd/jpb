@@ -92,6 +92,10 @@ function toast(msg,type='info'){
   t.classList.add('show');setTimeout(()=>t.classList.remove('show'),2600);
 }
 
+// "New version ready" bar — called from the service worker script in index.html
+function showUpdateBar(){document.getElementById('updateBar')?.classList.add('show')}
+function hideUpdateBar(){document.getElementById('updateBar')?.classList.remove('show')}
+
 function getPeriodTxs(){
   const now=getNow(),p=S.period;
   return S.transactions.filter(tx=>{

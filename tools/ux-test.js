@@ -126,7 +126,7 @@ async function compareToBaseline(kind, pages, limit = 0.01) {
 // ───────────── phase assertions (added as phases progress) ─────────────
 // Each receives the helper bag H and may open its own contexts/pages.
 const ASSERT = {};
-const bannerState = page => page.evaluate(() => { const b = document.querySelector('#backupBanner .backup-banner'); return b && b.offsetParent ? b.innerText : null; });
+const bannerState = page => page.evaluate(() => { const b = document.querySelector('#backupBanner .backup-banner'); return b && b.offsetParent ? b.innerText.replace(/\s*\n\s*/g, ' | ') : null; });
 
 ASSERT.phase1 = async H => {
   const ctx = await H.newContext('phone');
@@ -173,6 +173,50 @@ ASSERT.phase1 = async H => {
 
   // Desktop pages other than dashboard unchanged (dashboard may differ by the banner)
   await H.compareToBaseline('desktop', H.PAGES.filter(p => p !== 'dashboard'));
+};
+
+const updateBarVisible = page => page.evaluate(() => { const b = document.getElementById('updateBar'); return !!b && getComputedStyle(b).display !== 'none' && b.classList.contains('show'); });
+ASSERT.phase2 = async H => {
+  // Service workers allowed; real clock (the SW update flow must not depend on the frozen time)
+  const ctx = await H.newContext('phone', { sw: true });
+  H.server.swSuffix = '';
+  const page = await H.newPage(ctx, { fixedTime: false, seed: false, clear: false });
+  await page.evaluate(() => navigator.serviceWorker.ready);
+  await page.waitForTimeout(800);
+  H.check('P2 first-ever load: no update bar', !(await updateBarVisible(page)));
+  await page.reload({ waitUntil: 'load' });
+  H.check('P2 page is SW-controlled after reload', await page.evaluate(() => !!navigator.serviceWorker.controller));
+  H.check('P2 still no bar after plain reload', !(await updateBarVisible(page)));
+
+  // "Deploy" a new sw.js (served with an extra comment; the file on disk is untouched)
+  H.server.swSuffix = '// test-only update ' + Date.now();
+  await page.evaluate(() => navigator.serviceWorker.getRegistration().then(r => r.update()));
+  await page.waitForFunction(() => document.getElementById('updateBar').classList.contains('show'), null, { timeout: 15000 }).catch(() => {});
+  H.check('P2 update bar appears after a new SW takes control', await updateBarVisible(page));
+  const barText = await page.evaluate(() => document.getElementById('updateBar').innerText);
+  H.check('P2 bar says "New version ready" with Refresh', /New version ready/.test(barText) && /Refresh/.test(barText), barText.replace(/\n/g, ' '));
+
+  // Refresh reloads; the fresh load shows no bar
+  await Promise.all([page.waitForNavigation({ waitUntil: 'load' }), page.click('#updateBar button:has-text("Refresh")')]);
+  await page.waitForTimeout(800);
+  H.check('P2 Refresh reloads and the fresh page has no bar', !(await updateBarVisible(page)));
+
+  // Dismiss ✕ hides it
+  await page.evaluate(() => showUpdateBar()); await page.waitForTimeout(300); await H.shot(page, 'update-bar'); await page.click('#updateBar .update-bar-close');
+  H.check('P2 ✕ dismisses the bar', !(await updateBarVisible(page)));
+
+  // visibilitychange → registration.update(), throttled to once per 60 minutes
+  const calls = await page.evaluate(async () => {
+    await navigator.serviceWorker.ready; let n = 0;
+    _swReg = await navigator.serviceWorker.getRegistration(); _swReg.update = () => { n++; return Promise.resolve(); };
+    _swLastCheck = 0; document.dispatchEvent(new Event('visibilitychange'));
+    document.dispatchEvent(new Event('visibilitychange'));
+    return n;
+  });
+  H.check('P2 visibilitychange triggers update() once (60-min throttle)', calls === 1, 'calls=' + calls);
+  H.server.swSuffix = '';
+  H.reportErrors(page, 'P2 phone');
+  await ctx.close();
 };
 
 // ───────────── main ─────────────

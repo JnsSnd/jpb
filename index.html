@@ -815,14 +815,36 @@
 
 <div class="toast" id="toast"></div>
 
+<!-- "New version ready" bar (shown by the service worker script below) -->
+<div class="update-bar" id="updateBar" role="status">
+  <i class="bi bi-arrow-repeat update-bar-icon"></i>
+  <span class="update-bar-text">New version ready</span>
+  <button class="btn btn-primary btn-sm" onclick="location.reload()">Refresh</button>
+  <button class="update-bar-close" onclick="hideUpdateBar()" aria-label="Dismiss"><i class="bi bi-x-lg"></i></button>
+</div>
+
 
 <!-- App Scripts (local) -->
 <script src="assets/js/app.js"></script>
 <!-- Offline support: register the service worker -->
 <script>
 if('serviceWorker' in navigator){
+  // A controller at load means this is an update (not the first install) when it changes later
+  var _swHadController=!!navigator.serviceWorker.controller;
+  var _swReg=null,_swLastCheck=0;
+  navigator.serviceWorker.addEventListener('controllerchange',function(){
+    if(_swHadController&&typeof showUpdateBar==='function')showUpdateBar();
+    _swHadController=true;
+  });
   window.addEventListener('load',function(){
-    navigator.serviceWorker.register('sw.js').catch(function(err){console.warn('Service worker failed:',err);});
+    navigator.serviceWorker.register('sw.js').then(function(reg){_swReg=reg;_swLastCheck=Date.now();})
+      .catch(function(err){console.warn('Service worker failed:',err);});
+  });
+  // iOS home-screen apps rarely check for updates on their own: check when reopened, max once per hour
+  document.addEventListener('visibilitychange',function(){
+    if(document.visibilityState!=='visible'||!_swReg||Date.now()-_swLastCheck<36e5)return;
+    _swLastCheck=Date.now();
+    _swReg.update().catch(function(){});
   });
 }
 </script>
