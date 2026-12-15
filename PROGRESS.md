@@ -28,3 +28,7 @@ Started: 2026-12-15 10:04:08 +0800
 ## Phase 4 — index.html wiring: PASS
 - Replaced the viewport meta (adds `maximum-scale=1.0, viewport-fit=cover`), inserted the PWA/iPhone `<head>` block after `<title>`, and added the SW registration script after `app.js`. The GSI script tag is unchanged.
 - Self-test: `git diff index.html` shows 19 insertions and 1 deletion (the viewport line) and nothing else.
+
+## Phase 5 — iPhone layout CSS: PASS
+- Appended the safe-area / dvh block to the end of `assets/css/app.css`. No existing rules were changed.
+- Self-test: `git diff` shows +17/-1. The "-1" is the old last line (`.spin{...}`). Its text is identical; git counts it as changed only because the file had no trailing newline and one was added before the block.
