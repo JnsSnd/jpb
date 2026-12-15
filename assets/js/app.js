@@ -41,7 +41,12 @@ function loadState(){return{
   dark:DB.get('jns_dark')||false,
   budgetRule:DB.get('jns_budget_rule')||{needs:50,wants:30,savings:20},
   cutoff:DB.get('jns_cutoff')||{enabled:false,days:[]},
+  favorites:DB.get('jns_favs')||[], // one-tap presets [{id,desc,amount,catId,type}] (new key, safe default)
 }}
+// Fill in fields that older data / older JSON backups don't have, so they keep loading
+function normalizeState(){
+  if(!Array.isArray(S.favorites))S.favorites=[];
+}
 function persist(){
   DB.set('jns_tx',S.transactions);DB.set('jns_cats',S.categories);DB.set('jns_goals',S.goals);
   DB.set('jns_needs',S.needsItems);DB.set('jns_wants',S.wantsItems);
@@ -49,6 +54,7 @@ function persist(){
   DB.set('jns_period',S.period);DB.set('jns_cur',S.currency);DB.set('jns_dark',S.dark);
   DB.set('jns_budget_rule',S.budgetRule);
   DB.set('jns_cutoff',S.cutoff);
+  DB.set('jns_favs',S.favorites||[]);
   // Auto-sync to Google Drive if enabled
   if(gdriveToken&&localStorage.getItem('jns_gdrive_autosync')==='1'){
     gdriveSyncNow();
@@ -773,9 +779,11 @@ function openTxModal(id){
   document.getElementById('txAmountCur').textContent=S.currency?.symbol||'₱';
   document.getElementById('txSaveAnother').style.display=id?'none':'';
   document.getElementById('txModalBox').classList.toggle('editing',!!id);
+  document.getElementById('txSaveFav').checked=false;
   syncTxTypeToggle(type);
   populateTxCatSelect(type, tx?.catId||null);
   syncTxDateChips();
+  renderFavRow(!id);
   document.getElementById('txModal').classList.add('open');
   scrollTxCatChips();
   // Focus synchronously (still inside the tap) so iOS opens the decimal keypad. Not when editing.
@@ -878,6 +886,7 @@ function saveTx(addAnother){
   const desc=document.getElementById('txDesc').value.trim()||getCat(catId).name;
   if(!amount||isNaN(amount)||amount<0){toast('Enter an amount','error');document.getElementById('txAmount').focus();return;}
   if(!date){toast('Pick a date','error');return;}
+  const fav=document.getElementById('txSaveFav').checked;
 
   // Check wants budget warning only for non-savings expense transactions
   if(type==='expense'){
@@ -886,7 +895,7 @@ function saveTx(addAnother){
       const budget=getWantsBudgetInfo(date,editTxId||null);
       if(budget.alloc>0&&amount>budget.remaining){
         // Store pending data and show warning modal
-        _pendingTxData={type,amount,desc,catId,date,addAnother};
+        _pendingTxData={type,amount,desc,catId,date,addAnother,fav};
         const overBy=amount-(budget.remaining>0?budget.remaining:0);
         document.getElementById('warnBudgetMsg').innerHTML=
           `You are about to record an expense of <strong>${fmt(amount)}</strong> which exceeds your available Wants budget for this month.<br><br>`+
@@ -900,11 +909,12 @@ function saveTx(addAnother){
       }
     }
   }
-  commitSaveTx({type,amount,desc,catId,date,addAnother});
+  commitSaveTx({type,amount,desc,catId,date,addAnother,fav});
 }
 
 function commitSaveTx(data){
-  const{type,amount,desc,catId,date,addAnother}=data||_pendingTxData;
+  const{type,amount,desc,catId,date,addAnother,fav}=data||_pendingTxData;
+  if(fav)upsertFavorite({desc,amount,catId,type});
   if(editTxId){
     const i=S.transactions.findIndex(t=>t.id===editTxId);
     S.transactions[i]={...S.transactions[i],type,amount,desc,catId,date};
@@ -919,9 +929,60 @@ function commitSaveTx(data){
     // Keep the modal open: clear amount + description, keep type, category and date
     document.getElementById('txAmount').value='';
     document.getElementById('txDesc').value='';
+    document.getElementById('txSaveFav').checked=false;
+    renderFavRow(true);
     document.getElementById('txAmount').focus();
   } else closeTxModal();
   renderTransactions();renderDashboard();
+}
+
+// ── Favorites (one-tap presets) ──
+function favAmountLabel(f){return(S.currency?.symbol||'₱')+Number(f.amount).toLocaleString(S.currency?.format==='de'?'de-DE':'en-US',{maximumFractionDigits:2})}
+function renderFavRow(show){
+  const el=document.getElementById('txFavRow');if(!el)return;
+  const favs=S.favorites||[];
+  if(!show||!favs.length){el.innerHTML='';el.style.display='none';return;}
+  el.style.display='';
+  el.innerHTML=`<div class="fav-row-label"><i class="bi bi-star-fill"></i> Favorites</div><div class="fav-chips">${favs.map(f=>{
+    const c=getCat(f.catId);
+    return`<button type="button" class="fav-chip" data-fav="${esc(f.id)}" onclick="applyFavorite(this.dataset.fav)"><i class="bi ${esc(c.icon)}" style="color:${esc(c.color)}"></i><span>${esc(f.desc)}</span><strong class="${f.type==='income'?'amount-positive':'amount-negative'}">${esc(favAmountLabel(f))}</strong></button>`;
+  }).join('')}</div>`;
+}
+function applyFavorite(id){
+  const f=(S.favorites||[]).find(x=>x.id===id);if(!f)return;
+  setTxType(f.type);
+  if(S.categories.some(c=>c.id===f.catId)){selectTxCat(f.catId);scrollTxCatChips();}
+  document.getElementById('txAmount').value=f.amount;
+  document.getElementById('txDesc').value=f.desc; // date stays as is (today by default)
+  document.getElementById('txSaveFav').checked=false;
+  document.querySelectorAll('#txFavRow .fav-chip').forEach(c=>c.classList.toggle('selected',c.dataset.fav===id));
+}
+// Store or update a favorite; same description (any case) + category + type = same favorite
+function upsertFavorite({desc,amount,catId,type}){
+  if(!Array.isArray(S.favorites))S.favorites=[];
+  const key=String(desc).trim().toLowerCase();
+  const ex=S.favorites.find(f=>String(f.desc).trim().toLowerCase()===key&&f.catId===catId&&f.type===type);
+  if(ex)ex.amount=amount; // keep the original name/casing, update the amount
+  else S.favorites.push({id:uid(),desc,amount,catId,type});
+}
+function renderFavList(){
+  const el=document.getElementById('favList');if(!el)return;
+  const favs=S.favorites||[];
+  if(!favs.length){el.innerHTML='<p class="text-sm" style="padding:12px 0">No favorites yet. Tick "☆ Save as favorite" when adding a transaction.</p>';return;}
+  el.innerHTML=favs.map(f=>{
+    const c=getCat(f.catId);
+    return`<div class="fav-list-row" data-fav="${esc(f.id)}">
+      <div class="gap-8" style="min-width:0"><i class="bi ${esc(c.icon)}" style="color:${esc(c.color)};font-size:15px"></i>
+        <div style="min-width:0"><div class="fav-list-desc">${esc(f.desc)}</div><div class="text-xs">${esc(c.name)} · ${f.type==='income'?'Income':'Expense'}</div></div></div>
+      <div class="gap-6"><span class="${f.type==='income'?'amount-positive':'amount-negative'}">${fmt(f.amount)}</span>
+        <button class="btn btn-icon btn-sm" onclick="deleteFavorite(this.closest('.fav-list-row').dataset.fav)" title="Delete favorite"><i class="bi bi-trash3"></i></button></div>
+    </div>`;
+  }).join('');
+}
+function deleteFavorite(id){
+  const i=(S.favorites||[]).findIndex(f=>f.id===id);if(i<0)return;
+  const restore=spliceWithUndo('favorites',i);
+  persist();renderFavList();undoToast('Favorite deleted',restore);
 }
 
 function closeWarnBudgetModal(){
@@ -1627,6 +1688,7 @@ function renderSettings(){
   renderCutoffSettingsPanel();
   renderRolloverPanel();
   renderBackupStatus();
+  renderFavList();
 }
 function renderRolloverPanel(){
   const autoEl=document.getElementById('rolloverAutoCheck');
@@ -2009,7 +2071,7 @@ function renderBackupStatus(){
 function importData(e){
   const file=e.target.files[0];if(!file)return;
   const r=new FileReader();
-  r.onload=ev=>{try{const imp=JSON.parse(ev.target.result);if(!imp.transactions)throw 0;S=imp;persist();navigate('dashboard');toast('Data imported','success');}catch{toast('Invalid backup file','error');}};
+  r.onload=ev=>{try{const imp=JSON.parse(ev.target.result);if(!imp.transactions)throw 0;S=imp;normalizeState();persist();navigate('dashboard');toast('Data imported','success');}catch{toast('Invalid backup file','error');}};
   r.readAsText(file);
 }
 async function clearAllData(){
@@ -2151,7 +2213,7 @@ async function gdriveRestore(){
     });
     const imp=await r.json();
     if(!imp.transactions)throw new Error('Invalid backup');
-    S=imp;persist();navigate('dashboard');
+    S=imp;normalizeState();persist();navigate('dashboard');
     toast('Data restored from Google Drive!','success');
   }catch(e){
     toast('Restore failed: '+e.message,'error');

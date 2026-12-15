@@ -552,6 +552,74 @@ ASSERT.phase7 = async H => {
   await dctx.close();
 };
 
+ASSERT.phase8 = async H => {
+  const ctx = await H.newContext('phone');
+  const page = await H.newPage(ctx);
+  await noWarnRule(page);
+  const transport = await catIdByName(page, 'Transport'), salary = await catIdByName(page, 'Salary');
+  await page.tap('#tabAddBtn');
+  H.check('P8 no favorites → favorites row hidden', await page.evaluate(() => getComputedStyle(document.getElementById('txFavRow')).display === 'none'));
+  // Create a favorite through the form
+  await page.fill('#txAmount', '13'); await page.tap(`#txCatChips .cat-chip[data-cat="${transport}"]`);
+  await page.fill('#txDesc', 'Jeep fare'); await page.tap('label.fav-toggle');
+  H.check('P8 "Save as favorite" toggle checks', await page.evaluate(() => document.getElementById('txSaveFav').checked));
+  await page.tap('#txSaveBtn'); await page.waitForTimeout(200);
+  let favs = await page.evaluate(() => S.favorites);
+  H.check('P8 saving with the toggle creates a favorite', favs.length === 1 && favs[0].desc === 'Jeep fare' && favs[0].amount === 13 && favs[0].catId === transport && favs[0].type === 'expense', JSON.stringify(favs));
+  // Dedupe (desc case-insensitive + catId + type) updates the amount
+  await page.tap('#tabAddBtn'); await page.fill('#txAmount', '15'); await page.tap(`#txCatChips .cat-chip[data-cat="${transport}"]`);
+  await page.fill('#txDesc', 'jeep fare'); await page.tap('label.fav-toggle'); await page.tap('#txSaveBtn'); await page.waitForTimeout(200);
+  favs = await page.evaluate(() => S.favorites);
+  H.check('P8 same desc+category+type updates instead of duplicating', favs.length === 1 && favs[0].amount === 15 && favs[0].desc === 'Jeep fare', JSON.stringify(favs));
+  // Income favorite via Save & add another (also exercises the add-another path)
+  await page.tap('#tabAddBtn'); await page.tap('#txTypeToggle .seg-income'); await page.fill('#txAmount', '500');
+  await page.fill('#txDesc', 'Allowance <b>x</b>'); await page.tap('label.fav-toggle'); await page.tap('#txSaveAnother'); await page.waitForTimeout(200);
+  const afterAnother = await page.evaluate(() => ({ n: S.favorites.length, chips: document.querySelectorAll('#txFavRow .fav-chip').length, fav: document.getElementById('txSaveFav').checked }));
+  H.check('P8 add-another stores favorite, refreshes chips, resets toggle', afterAnother.n === 2 && afterAnother.chips === 2 && !afterAnother.fav, JSON.stringify(afterAnother));
+  await page.evaluate(() => closeTxModal());
+  // Reopen ➕ → chips shown → tap fills everything → Save adds the tx
+  await page.tap('#tabAddBtn');
+  const chips = await page.evaluate(() => [...document.querySelectorAll('#txFavRow .fav-chip')].map(c => c.innerText.replace(/\s+/g, ' ').trim()));
+  H.check('P8 reopening ➕ shows favorite chips ("Jeep fare ₱15")', chips[0] === 'Jeep fare ₱15' && chips.length === 2, chips.join(' | '));
+  H.check('P8 favorite names are escaped', await page.evaluate(() => !document.querySelector('#txFavRow b') && document.querySelectorAll('#txFavRow .fav-chip')[1].innerText.includes('<b>x</b>')));
+  const n0 = await page.evaluate(() => S.transactions.length);
+  await page.tap('#txFavRow .fav-chip >> nth=0');
+  const filled = await page.evaluate(() => ({ type: document.getElementById('txType').value, amt: document.getElementById('txAmount').value, cat: document.getElementById('txCat').value, desc: document.getElementById('txDesc').value, date: document.getElementById('txDate').value, seg: document.querySelector('#txTypeToggle .seg.active').dataset.type }));
+  H.check('P8 tapping a favorite fills type, amount, category, description (date today)', filled.type === 'expense' && filled.seg === 'expense' && filled.amt === '15' && filled.cat === transport && filled.desc === 'Jeep fare' && filled.date === '2026-12-15', JSON.stringify(filled));
+  await page.tap('#txSaveBtn'); await page.waitForTimeout(200);
+  const added = await page.evaluate(() => S.transactions[S.transactions.length - 1]);
+  H.check('P8 Save adds the favorite transaction', (await page.evaluate(() => S.transactions.length)) === n0 + 1 && added.amount === 15 && added.catId === transport && added.desc === 'Jeep fare', JSON.stringify(added));
+  // Income favorite switches the toggle
+  await page.tap('#tabAddBtn'); await page.tap('#txFavRow .fav-chip >> nth=1');
+  H.check('P8 income favorite switches toggle to Income + Salary', await page.evaluate(s => document.getElementById('txType').value === 'income' && document.getElementById('txCat').value === s && document.getElementById('txAmount').value === '500', salary));
+  await page.evaluate(() => closeTxModal());
+  await page.tap('#tabAddBtn'); await H.settle(page, 250); await H.shot(page, 'favorites-modal'); await page.evaluate(() => closeTxModal());
+  // Settings list → delete → Undo; persistence
+  await H.go(page, 'settings'); await page.click('.stab:has-text("Favorites")'); await H.settle(page, 200);
+  H.check('P8 Settings → Favorites lists 2', await page.evaluate(() => document.querySelectorAll('#favList .fav-list-row').length === 2));
+  await H.shot(page, 'settings-favorites');
+  await page.click('#favList .fav-list-row >> nth=0 >> button'); await page.waitForTimeout(150);
+  H.check('P8 delete favorite → removed with Undo toast', await page.evaluate(() => S.favorites.length === 1 && document.querySelectorAll('#favList .fav-list-row').length === 1 && document.querySelector('#toast .toast-action')?.textContent === 'Undo'));
+  await page.click('#toast .toast-action'); await page.waitForTimeout(200);
+  H.check('P8 Undo restores the favorite in place', await page.evaluate(() => S.favorites.length === 2 && S.favorites[0].desc === 'Jeep fare' && document.querySelectorAll('#favList .fav-list-row').length === 2));
+  await page.reload({ waitUntil: 'load' }); await H.settle(page);
+  H.check('P8 favorites persist after reload (jns_favs)', await page.evaluate(() => S.favorites.length === 2 && JSON.parse(localStorage.getItem('jns_favs')).length === 2));
+  // Import an old-format backup (no favorites key)
+  const oldBackup = await page.evaluate(() => { const o = JSON.parse(JSON.stringify(S)); delete o.favorites; o.transactions = o.transactions.slice(0, 5); return JSON.stringify(o); });
+  await H.go(page, 'settings'); await page.click('.stab:has-text("Data")');
+  await page.setInputFiles('#panel-data input[type=file]', { name: 'old-backup.json', mimeType: 'application/json', buffer: Buffer.from(oldBackup) });
+  await page.waitForTimeout(400);
+  const imp = await page.evaluate(() => ({ favs: S.favorites, n: S.transactions.length, ls: localStorage.getItem('jns_favs') }));
+  H.check('P8 old backup without favorites imports cleanly → favorites = []', Array.isArray(imp.favs) && imp.favs.length === 0 && imp.n === 5 && imp.ls === '[]', JSON.stringify(imp));
+  await page.tap('#tabAddBtn');
+  H.check('P8 after import: no favorites row, form works', await page.evaluate(() => getComputedStyle(document.getElementById('txFavRow')).display === 'none'));
+  await page.evaluate(() => closeTxModal());
+  await H.go(page, 'settings'); await page.click('.stab:has-text("Favorites")');
+  H.check('P8 after import: settings list shows empty state', await page.evaluate(() => /No favorites yet/.test(document.getElementById('favList').innerText)));
+  H.reportErrors(page, 'P8 phone');
+  await ctx.close();
+};
+
 // ───────────── main ─────────────
 (async () => {
   await startServer();

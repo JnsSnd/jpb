@@ -397,6 +397,7 @@
           <div class="stab" onclick="stab('rollover',this)"><i class="bi bi-arrow-repeat"></i> Rollover</div>
           <div class="stab" onclick="stab('data',this)"><i class="bi bi-database"></i> Data</div>
           <div class="stab" onclick="stab('cloudsync',this)"><i class="bi bi-cloud-arrow-up"></i> Cloud Sync</div>
+          <div class="stab" onclick="stab('favorites',this)"><i class="bi bi-star"></i> Favorites</div>
         </div>
 
         <div class="spanel active" id="panel-categories">
@@ -577,6 +578,17 @@
           </div>
         </div>
 
+        <div class="spanel" id="panel-favorites">
+          <div class="card">
+            <div style="margin-bottom:6px">
+              <span class="fw-600">Favorites</span>
+              <div class="text-xs mt-4">One-tap presets shown at the top of Add Transaction. Create one with "☆ Save as favorite" when saving a transaction.</div>
+            </div>
+            <div class="divider" style="margin:14px 0 0"></div>
+            <div id="favList"></div>
+          </div>
+        </div>
+
         <div class="spanel" id="panel-cloudsync">
           <div class="card" style="max-width:540px">
             <div class="card-label">Google Drive Backup</div>
@@ -634,6 +646,8 @@
       <h3 id="txModalTitle">Add Transaction</h3>
       <button class="modal-close" onclick="closeTxModal()"><i class="bi bi-x-lg"></i></button>
     </div>
+    <!-- Favorites: one-tap presets (shown when adding and at least one exists) -->
+    <div class="fav-row" id="txFavRow"></div>
     <!-- Type: segmented toggle; the hidden #txType select stays the source saveTx() reads -->
     <div class="seg-toggle" id="txTypeToggle" role="tablist">
       <button type="button" class="seg seg-expense active" data-type="expense" onclick="setTxType('expense')"><i class="bi bi-arrow-up-circle"></i> Expense</button>
@@ -667,6 +681,9 @@
       <label class="form-label" for="txDesc">Description <span class="form-optional">optional</span></label>
       <input class="form-control" type="text" id="txDesc" placeholder="Defaults to the category name" enterkeyhint="done"/>
     </div>
+    <label class="fav-toggle" for="txSaveFav">
+      <input type="checkbox" id="txSaveFav"/><i class="bi bi-star"></i><i class="bi bi-star-fill"></i> <span>Save as favorite</span>
+    </label>
     <div class="modal-footer">
       <button class="btn btn-ghost" onclick="closeTxModal()">Cancel</button>
       <button class="btn btn-ghost" id="txSaveAnother" onclick="saveTx(true)"><i class="bi bi-plus-lg"></i> Save &amp; add another</button>
