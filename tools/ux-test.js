@@ -263,6 +263,46 @@ ASSERT.phase3 = async H => {
   await dctx.close();
 };
 
+ASSERT.phase4 = async H => {
+  const ctx = await H.newContext('phone');
+  const page = await H.newPage(ctx);
+  await H.go(page, 'transactions');
+  const sw = await page.evaluate(() => document.documentElement.scrollWidth);
+  H.check('P4 no horizontal scroll at 390px', sw <= 390, 'scrollWidth=' + sw);
+  const heads = await page.evaluate(() => [...document.querySelectorAll('.tx-day-head span:first-child')].map(e => e.textContent));
+  H.check('P4 "Today" and "Yesterday" headers exist', heads.includes('Today') && heads.includes('Yesterday'), heads.slice(0, 4).join(', '));
+  H.check('P4 older day uses "Sat, Dec 12" style label', heads.includes('Sat, Dec 12'), heads.slice(2, 4).join(', '));
+  const counts = await page.evaluate(() => ({ cards: document.querySelectorAll('#txCards .tx-row').length, rows: document.querySelectorAll('#txTableBody tr').length }));
+  H.check('P4 card count equals table row count', counts.cards === counts.rows && counts.cards === 20, JSON.stringify(counts));
+  const todayNet = await page.evaluate(() => document.querySelector('.tx-day-head span:last-child').textContent);
+  H.check('P4 Today header shows day net (−₱293.00)', todayNet === '−₱293.00', todayNet);
+  const vis = await page.evaluate(() => ({ cards: getComputedStyle(document.getElementById('txCards')).display, table: getComputedStyle(document.querySelector('.tx-table-wrap table')).display }));
+  H.check('P4 phone shows cards, hides table', vis.cards === 'block' && vis.table === 'none', JSON.stringify(vis));
+  await page.fill('#txSearch', 'jeep'); await H.settle(page, 200);
+  const jeep = await page.evaluate(() => [...document.querySelectorAll('#txCards .tx-row-desc')].map(e => e.textContent));
+  H.check('P4 search filters cards (3 × Jeep fare)', jeep.length === 3 && jeep.every(d => d === 'Jeep fare'), jeep.join(','));
+  await page.fill('#txSearch', 'zzz-nothing'); await H.settle(page, 200);
+  H.check('P4 empty state shows when nothing matches', await page.evaluate(() => document.getElementById('txEmpty').offsetParent !== null && document.querySelectorAll('#txCards .tx-row').length === 0));
+  await page.fill('#txSearch', ''); await H.settle(page, 200);
+  // Tap a card → edit modal with that transaction loaded
+  const target = await page.evaluate(() => { const r = document.querySelectorAll('#txCards .tx-swipe')[4]; return { id: r.dataset.id, desc: r.querySelector('.tx-row-desc').textContent }; });
+  await page.tap(`#txCards .tx-swipe[data-id="${target.id}"] .tx-row`); await H.settle(page, 300);
+  const modal = await page.evaluate(() => ({ open: document.getElementById('txModal').classList.contains('open'), title: document.getElementById('txModalTitle').textContent, desc: document.getElementById('txDesc').value, editTxId }));
+  H.check('P4 tapping a card opens edit modal with that tx', modal.open && modal.title === 'Edit Transaction' && modal.desc === target.desc && modal.editTxId === target.id, JSON.stringify(modal));
+  await page.evaluate(() => closeTxModal());
+  // XSS-safe rendering of descriptions
+  await page.evaluate(() => { S.transactions.push({ id: 'xss1', type: 'expense', amount: 1, desc: '<img src=x onerror="window.__xss=1">', catId: S.categories[0].id, date: ymd() }); renderTransactions(); });
+  await page.waitForTimeout(200);
+  const xss = await page.evaluate(() => ({ fired: !!window.__xss, text: document.querySelector('#txCards .tx-swipe[data-id="xss1"] .tx-row-desc')?.textContent || '', tableImg: !!document.querySelector('#txTableBody img') }));
+  H.check('P4 descriptions are escaped (no HTML injection)', !xss.fired && xss.text.startsWith('<img') && !xss.tableImg, JSON.stringify(xss));
+  await page.evaluate(() => { S.transactions = S.transactions.filter(t => t.id !== 'xss1'); renderTransactions(); });
+  H.reportErrors(page, 'P4 phone');
+  await ctx.close();
+  const dctx = await H.newContext('desktop'); const dpage = await H.newPage(dctx); await H.go(dpage, 'transactions');
+  H.check('P4 desktop hides cards, shows table', await dpage.evaluate(() => getComputedStyle(document.getElementById('txCards')).display === 'none' && getComputedStyle(document.querySelector('.tx-table-wrap table')).display !== 'none'));
+  await dctx.close();
+};
+
 // ───────────── main ─────────────
 (async () => {
   await startServer();

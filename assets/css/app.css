@@ -487,3 +487,24 @@ html,body{overscroll-behavior:none;-webkit-tap-highlight-color:transparent;}
   .main{padding-bottom:calc(84px + env(safe-area-inset-bottom,0px));}
   .toast,.update-bar{bottom:calc(76px + env(safe-area-inset-bottom,0px));}
 }
+
+/* Transactions as grouped cards (phones only; desktop keeps the table) */
+.tx-cards{display:none;}
+.tx-day-head{position:sticky;top:0;z-index:2;display:flex;align-items:center;justify-content:space-between;padding:10px 16px 6px;background:var(--surface);font-size:11.5px;font-weight:700;color:var(--text3);text-transform:uppercase;letter-spacing:.06em;}
+.tx-day-head span:last-child{font-size:12px;letter-spacing:0;text-transform:none;}
+.tx-day+.tx-day{border-top:1px solid var(--border);}
+.tx-swipe{position:relative;overflow:hidden;}
+.tx-row{position:relative;z-index:1;display:flex;align-items:center;gap:12px;padding:10px 16px;background:var(--surface);cursor:pointer;transition:background var(--transition);touch-action:pan-y;}
+.tx-row:active{background:var(--surface2);}
+.tx-row-icon{width:40px;height:40px;border-radius:12px;display:flex;align-items:center;justify-content:center;font-size:17px;flex-shrink:0;}
+.tx-row-main{flex:1;min-width:0;}
+.tx-row-desc{font-size:14px;font-weight:600;color:var(--text);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;}
+.tx-row-cat{font-size:12px;color:var(--text3);margin-top:1px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;}
+.tx-row-amt{font-size:14px;white-space:nowrap;flex-shrink:0;}
+@media(max-width:640px){
+  .tx-cards{display:block;}
+  .tx-table-wrap table{display:none;}
+  .tx-list-card{padding:0 0 6px;}
+  .tx-day:first-child .tx-day-head{padding-top:14px;border-radius:var(--radius-lg) var(--radius-lg) 0 0;}
+  .tx-list-card .empty-state{padding:36px 20px;}
+}

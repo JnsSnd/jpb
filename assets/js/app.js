@@ -908,12 +908,13 @@ function renderTransactions(){
   if(type)txs=txs.filter(t=>t.type===type);
   if(catId)txs=txs.filter(t=>t.catId===catId);
   document.getElementById('txEmpty').style.display=txs.length?'none':'block';
+  renderTxCards(txs);
   document.getElementById('txTableBody').innerHTML=txs.map(t=>{
     const cat=getCat(t.catId);
     return`<tr>
       <td style="color:var(--text3);white-space:nowrap">${t.date}</td>
-      <td style="font-weight:500">${t.desc}</td>
-      <td><span class="badge badge-neutral gap-6">${catIcon(cat,11)} ${cat.name}</span></td>
+      <td style="font-weight:500">${esc(t.desc)}</td>
+      <td><span class="badge badge-neutral gap-6">${catIcon(cat,11)} ${esc(cat.name)}</span></td>
       <td><span class="badge badge-${t.type}">${t.type}</span></td>
       <td class="${t.type==='income'?'amount-positive':'amount-negative'}">${t.type==='expense'?'-':'+'}${fmt(t.amount)}</td>
       <td><div class="gap-6">
@@ -923,6 +924,39 @@ function renderTransactions(){
     </tr>`;
   }).join('');
 }
+
+// Phone card list: grouped by day ("Today", "Yesterday", "Sat, Dec 13") with the day's net
+function txDayLabel(date){
+  const now=getNow();
+  if(date===ymd(now))return'Today';
+  if(date===ymd(new Date(now.getFullYear(),now.getMonth(),now.getDate()-1)))return'Yesterday';
+  const d=new Date(date+'T00:00:00');if(isNaN(d))return esc(date);
+  return d.toLocaleDateString('en-US',{weekday:'short',month:'short',day:'numeric',...(d.getFullYear()!==now.getFullYear()?{year:'numeric'}:{})});
+}
+function catTint(color){return/^#[0-9a-f]{6}$/i.test(color||'')?color+'1F':'var(--surface2)'}
+function txCardRow(t){
+  const cat=getCat(t.catId);const inc=t.type==='income';
+  return`<div class="tx-swipe" data-id="${esc(t.id)}">
+    <div class="tx-row" onclick="onTxRowTap('${esc(t.id)}')">
+      <div class="tx-row-icon" style="background:${esc(catTint(cat.color))}"><i class="bi ${esc(cat.icon)}" style="color:${esc(cat.color)}"></i></div>
+      <div class="tx-row-main"><div class="tx-row-desc">${esc(t.desc)}</div><div class="tx-row-cat">${esc(cat.name)}</div></div>
+      <div class="tx-row-amt ${inc?'amount-positive':'amount-negative'}">${inc?'+':'-'}${fmt(t.amount)}</div>
+    </div>
+  </div>`;
+}
+function renderTxCards(txs){
+  const el=document.getElementById('txCards');if(!el)return;
+  const groups=[];
+  txs.forEach(t=>{const g=groups[groups.length-1];if(g&&g.date===t.date)g.items.push(t);else groups.push({date:t.date,items:[t]});});
+  el.innerHTML=groups.map(g=>{
+    const net=g.items.reduce((a,t)=>a+(t.type==='income'?t.amount:-t.amount),0);
+    return`<div class="tx-day">
+      <div class="tx-day-head"><span>${txDayLabel(g.date)}</span><span class="${net>=0?'amount-positive':'amount-negative'}">${net>=0?'+':'−'}${fmt(Math.abs(net))}</span></div>
+      ${g.items.map(txCardRow).join('')}
+    </div>`;
+  }).join('');
+}
+function onTxRowTap(id){openTxModal(id)}
 
 // ════════════════════════════════
 //  CALENDAR

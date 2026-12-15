@@ -233,8 +233,10 @@
             <option value="">All Categories</option>
           </select>
         </div>
-        <div class="card">
-          <div class="table-wrap">
+        <div class="card tx-list-card">
+          <!-- Phone (≤640px): grouped cards. Desktop: the table below. Same filtered list. -->
+          <div class="tx-cards" id="txCards"></div>
+          <div class="table-wrap tx-table-wrap">
             <table>
               <thead><tr><th>Date</th><th>Description</th><th>Category</th><th>Type</th><th>Amount</th><th>Actions</th></tr></thead>
               <tbody id="txTableBody"></tbody>
