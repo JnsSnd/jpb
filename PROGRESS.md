@@ -18,3 +18,9 @@ Started: 2026-12-15 10:04:08 +0800
 ## Phase 2 — Web app manifest: PASS
 - Created `manifest.json` with the exact content from the spec.
 - Self-test: `JSON.parse` succeeds (Node, since there's no Python) and all 3 icon paths exist.
+
+## Phase 3 — Service worker: PASS
+- Created `sw.js` with the exact content from the spec.
+- Created `tools/check-sw-files.js`, which parses `APP_FILES` out of sw.js and checks each path on disk.
+- Self-test: `node --check sw.js` passes. All 20 APP_FILES entries exist (0 missing). Every asset that index.html and the two CSS files reference is covered.
+- Note: APP_FILES has **20** entries, not 21. See Phase 6 for what the cache actually holds.
