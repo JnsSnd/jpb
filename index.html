@@ -381,26 +381,20 @@
       </div>
 
       <!-- ═══ SETTINGS ═══ -->
-      <div class="page" id="page-settings">
+      <div class="page settings-list" id="page-settings">
         <div class="page-header">
           <div class="page-header-left">
             <h2>Settings</h2>
             <p>Configure your budget tracker</p>
           </div>
         </div>
-        <div class="stabs">
-          <div class="stab active" onclick="stab('categories',this)"><i class="bi bi-tags"></i> Categories</div>
-          <div class="stab" onclick="stab('needs',this)"><i class="bi bi-house"></i> Needs Items</div>
-          <div class="stab" onclick="stab('wants',this)"><i class="bi bi-stars"></i> Wants Items</div>
-          <div class="stab" onclick="stab('budgetrule',this)"><i class="bi bi-pie-chart"></i> Budget Rule</div>
-          <div class="stab" onclick="stab('period',this)"><i class="bi bi-calendar-range"></i> Period</div>
-          <div class="stab" onclick="stab('currency',this)"><i class="bi bi-currency-exchange"></i> Currency</div>
-          <div class="stab" onclick="stab('cutoff',this)"><i class="bi bi-scissors"></i> CutOff</div>
-          <div class="stab" onclick="stab('rollover',this)"><i class="bi bi-arrow-repeat"></i> Rollover</div>
-          <div class="stab" onclick="stab('data',this)"><i class="bi bi-database"></i> Data</div>
-          <div class="stab" onclick="stab('cloudsync',this)"><i class="bi bi-cloud-arrow-up"></i> Cloud Sync</div>
-          <div class="stab" onclick="stab('favorites',this)"><i class="bi bi-star"></i> Favorites</div>
-          <div class="stab" onclick="stab('appearance',this)"><i class="bi bi-circle-half"></i> Appearance</div>
+        <!-- Grouped settings navigation: phones = iOS-style list → one panel; desktop = left rail + panel (rows rendered by renderSettingsNav) -->
+        <div class="settings-layout">
+        <nav class="settings-nav" id="settingsNav" aria-label="Settings sections"></nav>
+        <div class="settings-content">
+        <div class="spanel-head" id="spanelHead">
+          <button type="button" class="spanel-back" onclick="settingsBack()" aria-label="Back to Settings"><i class="bi bi-chevron-left"></i> Settings</button>
+          <span class="spanel-title" id="spanelTitle">Categories</span>
         </div>
 
         <div class="spanel active" id="panel-categories">
@@ -572,7 +566,7 @@
             <div class="card-label">Backup & Restore</div>
             <div style="display:flex;gap:10px;flex-wrap:wrap;margin-bottom:20px">
               <button class="btn btn-ghost" onclick="exportData()"><i class="bi bi-download"></i> Export JSON Backup</button>
-              <label class="btn btn-ghost" style="cursor:pointer"><i class="bi bi-upload"></i> Import JSON Backup<input type="file" accept=".json" style="display:none" onchange="importData(event)"/></label>
+              <label class="btn btn-ghost" style="cursor:pointer"><i class="bi bi-upload"></i> Import JSON Backup<input type="file" id="importFile" accept=".json" style="display:none" onchange="importData(event)"/></label>
             </div>
             <div class="text-xs" id="lastBackupInfo" style="margin:-8px 0 20px"></div>
             <hr class="divider"/>
@@ -639,6 +633,8 @@
             </div>
           </div>
         </div>
+        </div><!-- /.settings-content -->
+        </div><!-- /.settings-layout -->
       </div>
 
     </main>

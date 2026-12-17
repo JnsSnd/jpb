@@ -270,3 +270,16 @@ Plus `tools/shots/baseline/` (16 PNGs) and `tools/shots/final/` (37 PNGs). Untou
 - **navigate():** dashboard, transactions, calendar and split highlight their tab. Goals, reports and settings highlight no tab and give More an `.active` accent state.
 - **Desktop:** More is hidden. Desktop pages match `r3-baseline` (<1% px: dashboard, transactions, calendar, split, goals, reports).
 - **Tests:** `--phase r3-p3` → **224/224**. The two old P3 checks that used the tab-bar "More" now use the header button (intended change). `compareToBaseline()` got an optional `base` folder argument.
+
+## Phase 4: iOS-style grouped Settings: PASS
+- **Markup:** the `.stabs` pill bar is removed. All `#panel-*` / `.spanel` markup and IDs are unchanged, now wrapped in `.settings-layout > (#settingsNav + .settings-content)`, with a `#spanelHead` ("‹ Settings" back + title) above the panels. The import input gained `id="importFile"`. The `.stabs`/`.stab` CSS was deleted (nothing else used it).
+- **JS:** `SETTINGS_GROUPS` (12 rows) → `renderSettingsNav()`; plus `openSettingsPanel(key)`, `settingsBack()` and `stab(tab)` (kept as a wrapper). `renderSettings()` always starts on the list and keeps the last panel for desktop (Categories by default).
+  - Budget setup: Categories, Needs Items, Wants Items, Budget Rule
+  - Pay cycle: Period, CutOff, Rollover
+  - Preferences: Currency, Appearance, Favorites (both have their own panels)
+  - Data: Backup & Import, Cloud Sync
+- **Summaries:** live and escaped, e.g. "9 categories", "3 items", "50/30/20", "Monthly · starts day 1", "Days 5, 20"/"Off", "Auto"/"Manual", "₱ · en", "System", "None"/"2 favorites", "Last backup Dec 15"/"Never", "Connected"/"Not connected".
+- **Phone:** list of `.card`-style groups with inset hairlines, 28px colored icon tiles (white icon, 12 distinct colors), muted summary, chevron, rows 50px. Tapping a row shows only that panel under a sticky header pinned below the topbar (`top:-16px` = `.main` padding). Back restores the list scroll.
+- **Desktop:** 232px rail (icon + title, active row `--accent-soft`) next to the panel.
+- **Contrast:** dark `--text3` measured 2.3:1, so summaries (and dark group headers) use a new `--settings-muted` (#718094 light / #6A788C dark) → 3.95–4.25:1.
+- **Tests:** `--phase r3-p4` → **261/261**. Old tests that clicked `.stab:has-text(...)` now tap `.settings-row[data-panel=...]`. The P1 desktop-vs-old-baseline comparison skips Settings from r3-p4 on (intended redesign). Screenshots: `phone-settings-list`, `phone-settings-panel-currency`, `phone-dark-settings-*`, `desktop-settings-rail`, `desktop-(dark-)settings-cloudsync`.

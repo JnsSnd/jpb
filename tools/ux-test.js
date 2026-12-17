@@ -177,8 +177,8 @@ ASSERT.phase1 = async H => {
   H.reportErrors(page, 'P1 phone');
   await ctx.close();
 
-  // Desktop pages other than dashboard unchanged (dashboard may differ by the banner)
-  await H.compareToBaseline('desktop', H.PAGES.filter(p => p !== 'dashboard'));
+  // Desktop pages other than dashboard unchanged (dashboard may differ by the banner; Settings was redesigned in round 3)
+  await H.compareToBaseline('desktop', H.PAGES.filter(p => p !== 'dashboard' && !(PHASES.indexOf(H.argPhase) >= PHASES.indexOf('r3-p4') && p === 'settings')));
 };
 
 const updateBarVisible = page => page.evaluate(() => { const b = document.getElementById('updateBar'); return !!b && getComputedStyle(b).display !== 'none' && b.classList.contains('show'); });
@@ -596,7 +596,7 @@ ASSERT.phase8 = async H => {
   await page.evaluate(() => closeTxModal());
   await page.tap('#tabAddBtn'); await H.settle(page, 250); await H.shot(page, 'favorites-modal'); await page.evaluate(() => closeTxModal());
   // Settings list → delete → Undo; persistence
-  await H.go(page, 'settings'); await page.click('.stab:has-text("Favorites")'); await H.settle(page, 200);
+  await H.go(page, 'settings'); await page.click('.settings-row[data-panel="favorites"]'); await H.settle(page, 200);
   H.check('P8 Settings → Favorites lists 2', await page.evaluate(() => document.querySelectorAll('#favList .fav-list-row').length === 2));
   await H.shot(page, 'settings-favorites');
   await page.click('#favList .fav-list-row >> nth=0 >> button'); await page.waitForTimeout(150);
@@ -607,7 +607,7 @@ ASSERT.phase8 = async H => {
   H.check('P8 favorites persist after reload (jns_favs)', await page.evaluate(() => S.favorites.length === 2 && JSON.parse(localStorage.getItem('jns_favs')).length === 2));
   // Import an old-format backup (no favorites key)
   const oldBackup = await page.evaluate(() => { const o = JSON.parse(JSON.stringify(S)); delete o.favorites; o.transactions = o.transactions.slice(0, 5); return JSON.stringify(o); });
-  await H.go(page, 'settings'); await page.click('.stab:has-text("Data")');
+  await H.go(page, 'settings'); await page.click('.settings-row[data-panel="data"]');
   await page.setInputFiles('#panel-data input[type=file]', { name: 'old-backup.json', mimeType: 'application/json', buffer: Buffer.from(oldBackup) });
   await page.waitForTimeout(400);
   const imp = await page.evaluate(() => ({ favs: S.favorites, n: S.transactions.length, ls: localStorage.getItem('jns_favs') }));
@@ -615,7 +615,7 @@ ASSERT.phase8 = async H => {
   await page.tap('#tabAddBtn');
   H.check('P8 after import: no favorites row, form works', await page.evaluate(() => getComputedStyle(document.getElementById('txFavRow')).display === 'none'));
   await page.evaluate(() => closeTxModal());
-  await H.go(page, 'settings'); await page.click('.stab:has-text("Favorites")');
+  await H.go(page, 'settings'); await page.click('.settings-row[data-panel="favorites"]');
   H.check('P8 after import: settings list shows empty state', await page.evaluate(() => /No favorites yet/.test(document.getElementById('favList').innerText)));
   H.reportErrors(page, 'P8 phone');
   await ctx.close();
@@ -642,13 +642,13 @@ ASSERT.phase9 = async H => {
   const dp = await H.newPage(dctx);
   H.check('P9 system dark + jns_theme unset → data-theme="dark"', (await theme(dp)) === 'dark' && (await dp.evaluate(() => S.theme === 'system' && localStorage.getItem('jns_theme') !== '"light"')));
   // Choose Light in Settings → stays light after reload
-  await H.go(dp, 'settings'); await dp.click('.stab:has-text("Appearance")');
+  await H.go(dp, 'settings'); await dp.click('.settings-row[data-panel="appearance"]');
   H.check('P9 Settings segmented control shows "System" active', await dp.evaluate(() => document.querySelector('#themeToggle .seg.active')?.dataset.themeOpt === 'system'));
   await dp.click('#themeToggle .seg[data-theme-opt="light"]');
   H.check('P9 choosing Light with system dark → light', (await theme(dp)) === 'light');
   await dp.reload({ waitUntil: 'load' }); await H.settle(dp);
   H.check('P9 Light override survives reload', (await theme(dp)) === 'light' && (await dp.evaluate(() => S.theme === 'light' && localStorage.getItem('jns_dark') === 'false')));
-  await H.go(dp, 'settings'); await dp.click('.stab:has-text("Appearance")');
+  await H.go(dp, 'settings'); await dp.click('.settings-row[data-panel="appearance"]');
   await dp.click('#themeToggle .seg[data-theme-opt="system"]');
   H.check('P9 choosing System again follows the system (dark)', (await theme(dp)) === 'dark' && (await dp.evaluate(() => localStorage.getItem('jns_dark') === 'true')));
   // Live system change while in System mode; charts redraw with theme colors
@@ -796,8 +796,8 @@ ASSERT['r3-p1'] = async H => {
   await page.click('#catModal .modal-footer .btn-primary'); await page.waitForTimeout(200);
   const cat = await page.evaluate(() => S.categories.find(c => c.name === 'Catering'));
   H.check('R3P1 Catering saved with type income', cat && cat.type === 'income', JSON.stringify(cat));
-  const badge = await page.evaluate(() => [...document.querySelectorAll('#catList > div')].map(r => r.innerText.replace(/\s+/g, ' ').trim()).find(t => t.startsWith('Catering')));
-  H.check('R3P1 category list shows a type badge (Catering Income)', /Catering Income/.test(badge || ''), badge);
+  const badge = await page.evaluate(() => [...document.querySelectorAll('#catList > div')].map(r => [...r.querySelectorAll('span')].map(x => x.textContent.trim()).join(' ')).find(t => t.startsWith('Catering')));
+  H.check('R3P1 category list shows a type badge (Catering Income)', /^Catering Income/.test(badge || ''), badge);
   const badgeColors = await page.evaluate(() => ({ inc: !!document.querySelector('#catList .cat-type-badge.badge-income'), exp: !!document.querySelector('#catList .cat-type-badge.badge-expense'), both: !!document.querySelector('#catList .cat-type-badge.badge-neutral') }));
   H.check('R3P1 badges: income green, expense red, both neutral', badgeColors.inc && badgeColors.exp && badgeColors.both, JSON.stringify(badgeColors));
   await page.evaluate(id => openCatModal(id), cat.id);
@@ -974,6 +974,110 @@ ASSERT['r3-p3'] = async H => {
   H.reportErrors(dp, 'R3P3 desktop');
   await dctx.close();
   await H.compareToBaseline('desktop', ['dashboard', 'transactions', 'calendar', 'split', 'goals', 'reports'], 0.01, 'r3-baseline');
+};
+
+const settingsState = page => page.evaluate(() => ({
+  list: document.getElementById('settingsNav').offsetParent !== null,
+  visiblePanels: [...document.querySelectorAll('.spanel')].filter(p => p.offsetParent !== null).map(p => p.id.replace('panel-', '')),
+  head: document.getElementById('spanelHead').offsetParent !== null,
+  title: document.getElementById('spanelTitle').textContent,
+  pageHeader: document.querySelector('#page-settings > .page-header').offsetParent !== null,
+}));
+const rowSum = (page, key) => page.evaluate(k => document.querySelector(`.settings-row[data-panel="${k}"] .settings-row-sum`).textContent, key);
+ASSERT['r3-p4'] = async H => {
+  const ctx = await H.newContext('phone');
+  const page = await H.newPage(ctx);
+  await H.go(page, 'settings');
+  const groups = await page.evaluate(() => [...document.querySelectorAll('.settings-group-label')].map(e => e.textContent));
+  const rows = await page.evaluate(() => [...document.querySelectorAll('.settings-row')].map(r => ({ key: r.dataset.panel, title: r.querySelector('.settings-row-title').textContent, h: r.getBoundingClientRect().height, tile: getComputedStyle(r.querySelector('.settings-icon')).backgroundColor, icon: getComputedStyle(r.querySelector('.settings-icon i')).color, chev: getComputedStyle(r.querySelector('.settings-row-chev')).display })));
+  H.check('R3P4 phone: 4 group headers (Budget setup, Pay cycle, Preferences, Data)', groups.join('|') === 'Budget setup|Pay cycle|Preferences|Data', groups.join('|'));
+  H.check('R3P4 phone: 10+ rows, each ≥44px with a chevron', rows.length >= 10 && rows.every(r => r.h >= 44 && r.chev !== 'none'), rows.length + ' rows, min h ' + Math.min(...rows.map(r => r.h)));
+  H.check('R3P4 phone: one solid icon-tile color per row, white icons', new Set(rows.map(r => r.tile)).size === rows.length && rows.every(r => r.icon === 'rgb(255, 255, 255)'), rows.map(r => r.tile).join(' '));
+  const upper = await page.evaluate(() => getComputedStyle(document.querySelector('.settings-group-label')).textTransform);
+  H.check('R3P4 group headers are uppercase', upper === 'uppercase');
+  let st = await settingsState(page);
+  H.check('R3P4 phone list view: no panel content visible', st.list && st.visiblePanels.length === 0 && !st.head, JSON.stringify(st));
+  // summaries
+  const sums = {}; for (const k of ['categories', 'needs', 'wants', 'budgetrule', 'period', 'cutoff', 'rollover', 'currency', 'appearance', 'favorites', 'data', 'cloudsync']) sums[k] = await rowSum(page, k);
+  H.check('R3P4 live summaries', sums.categories === '9 categories' && sums.needs === '3 items' && sums.wants === '2 items' && sums.budgetrule === '50/30/20' && sums.period === 'Monthly · starts day 1' && sums.cutoff === 'Off' && sums.currency === '₱ · en' && sums.appearance === 'System' && sums.favorites === 'None' && sums.data === 'Never' && sums.cloudsync === 'Not connected', JSON.stringify(sums));
+  await H.shot(page, 'settings-list');
+  // every row opens only its panel; Back returns
+  for (const r of rows) {
+    await page.tap(`.settings-row[data-panel="${r.key}"]`); await page.waitForTimeout(120);
+    st = await settingsState(page);
+    const ok = !st.list && st.visiblePanels.length === 1 && st.visiblePanels[0] === r.key && st.head && st.title === r.title && !st.pageHeader;
+    if (!ok || r.key === 'currency') await H.shot(page, 'settings-panel-' + r.key);
+    await page.tap('.spanel-back'); await page.waitForTimeout(120);
+    const back = await settingsState(page);
+    H.check(`R3P4 row "${r.title}" → only its panel + header; Back → list`, ok && back.list && back.visiblePanels.length === 0, JSON.stringify({ st, back: back.list }));
+  }
+  // Back restores the list scroll position
+  const sc = await page.evaluate(async () => { const m = document.querySelector('.main'); m.scrollTop = 260; await new Promise(r => setTimeout(r, 50)); const before = m.scrollTop; document.querySelector('.settings-row[data-panel="cloudsync"]').click(); const inPanel = m.scrollTop; settingsBack(); return { before, inPanel, after: m.scrollTop }; });
+  H.check('R3P4 Back restores the list scroll position', sc.before > 100 && sc.inPanel === 0 && Math.abs(sc.after - sc.before) <= 1, JSON.stringify(sc));
+  // sticky header in a long panel
+  await page.tap('.settings-row[data-panel="rollover"]');
+  const sticky = await page.evaluate(async () => { const m = document.querySelector('.main'); m.scrollTop = 400; await new Promise(r => setTimeout(r, 80)); const t = document.getElementById('spanelHead').getBoundingClientRect().top; const top = document.querySelector('.topbar').getBoundingClientRect().bottom; return { t: Math.round(t), top: Math.round(top), scrolled: m.scrollTop }; });
+  H.check('R3P4 panel header stays pinned under the topbar while scrolling', sticky.scrolled > 100 && Math.abs(sticky.t - sticky.top) <= 1, JSON.stringify(sticky));
+  await page.tap('.spanel-back');
+  // categories add/edit from its panel
+  await page.tap('.settings-row[data-panel="categories"]');
+  await page.click('#panel-categories button:has-text("Add")'); await page.waitForTimeout(150);
+  await page.fill('#catName', 'Pets'); await page.click('#catModal .modal-footer .btn-primary'); await page.waitForTimeout(200);
+  H.check('R3P4 add a category from the Categories panel', await page.evaluate(() => S.categories.some(c => c.name === 'Pets' && c.type === 'expense') && document.getElementById('catList').innerText.includes('Pets')));
+  const petsId = await catIdByName(page, 'Pets');
+  await page.click(`#catList button[onclick="openCatModal('${petsId}')"]`); await page.waitForTimeout(150);
+  await page.fill('#catName', 'Pets & Vet'); await page.click('#catModal .modal-footer .btn-primary'); await page.waitForTimeout(200);
+  H.check('R3P4 edit a category from the Categories panel', await page.evaluate(() => S.categories.some(c => c.name === 'Pets & Vet') && document.getElementById('catList').innerText.includes('Pets & Vet')));
+  await page.tap('.spanel-back');
+  H.check('R3P4 summary refreshed after Back (10 categories)', (await rowSum(page, 'categories')) === '10 categories');
+  // Data → Export calls exportData
+  await page.evaluate(() => { window.__exp = 0; window.exportData = () => { window.__exp++; }; });
+  await page.tap('.settings-row[data-panel="data"]');
+  await page.click('#panel-data button:has-text("Export")');
+  H.check('R3P4 Data → Export calls exportData()', await page.evaluate(() => window.__exp === 1));
+  // leaving + reopening Settings always shows the list
+  await H.go(page, 'dashboard'); await H.go(page, 'settings');
+  st = await settingsState(page);
+  H.check('R3P4 reopening Settings shows the list', st.list && st.visiblePanels.length === 0, JSON.stringify(st));
+  // old stab() still works
+  await page.evaluate(() => stab('currency'));
+  st = await settingsState(page);
+  H.check('R3P4 stab("currency") still opens the Currency panel', st.visiblePanels.join() === 'currency' && st.title === 'Currency', JSON.stringify(st));
+  // summaries update + escaping
+  await page.evaluate(() => { S.currency = { symbol: '<b>x</b>', format: 'de' }; S.budgetRule = { needs: 60, wants: 20, savings: 20 }; S.cutoff = { enabled: true, days: [5, 20] }; markBackupDone(true); settingsBack(); });
+  const s2 = { cur: await rowSum(page, 'currency'), br: await rowSum(page, 'budgetrule'), co: await rowSum(page, 'cutoff'), data: await rowSum(page, 'data'), bold: await page.evaluate(() => !!document.querySelector('#settingsNav b')) };
+  H.check('R3P4 summaries follow state and are escaped', s2.cur === '<b>x</b> · de' && !s2.bold && s2.br === '60/20/20' && s2.co === 'Days 5, 20' && s2.data === 'Last backup Dec 15', JSON.stringify(s2));
+  H.reportErrors(page, 'R3P4 phone');
+  await ctx.close();
+
+  // Phone dark: screenshots + contrast
+  const dk = await H.newContext('phone', { colorScheme: 'dark' }); const dpg = await H.newPage(dk);
+  await H.go(dpg, 'settings'); await H.shot(dpg, 'dark-settings-list');
+  const res = [];
+  for (const [s, min] of [['.settings-row-title', 4.5], ['.settings-row-sum', 3], ['.settings-group-label', 3]]) res.push([s, await contrastOf(dpg, s), min]);
+  await dpg.tap('.settings-row[data-panel="categories"]'); await H.settle(dpg, 150); await H.shot(dpg, 'dark-settings-panel');
+  for (const [s, min] of [['.spanel-back', 3], ['.spanel-title', 4.5]]) res.push([s, await contrastOf(dpg, s), min]);
+  const bad = res.filter(([, c, m]) => c === null || c < m);
+  H.check('R3P4 dark: settings text contrast', bad.length === 0, res.map(([s, c]) => s + ':' + c).join(' '));
+  H.reportErrors(dpg, 'R3P4 phone dark');
+  await dk.close();
+
+  // Desktop: rail + panel
+  for (const scheme of ['light', 'dark']) {
+    const dctx = await H.newContext('desktop', { colorScheme: scheme }); const dp = await H.newPage(dctx);
+    await H.go(dp, 'settings');
+    const d = await dp.evaluate(() => ({ rail: document.getElementById('settingsNav').offsetParent !== null && document.getElementById('settingsNav').getBoundingClientRect().width > 150, panels: [...document.querySelectorAll('.spanel')].filter(p => p.offsetParent !== null).map(p => p.id), active: [...document.querySelectorAll('.settings-row.active')].map(r => r.dataset.panel), head: document.getElementById('spanelHead').offsetParent !== null, sum: getComputedStyle(document.querySelector('.settings-row-sum')).display, bg: getComputedStyle(document.querySelector('.settings-row.active')).backgroundColor, side: (() => { const a = document.getElementById('settingsNav').getBoundingClientRect(), b = document.getElementById('panel-categories').getBoundingClientRect(); return b.left > a.right && Math.abs(a.top - b.top) < 40; })() }));
+    H.check(`R3P4 desktop ${scheme}: rail visible, Categories active by default, side by side, no back header`, d.rail && d.panels.join() === 'panel-categories' && d.active.join() === 'categories' && !d.head && d.sum === 'none' && d.side && d.bg !== 'rgba(0, 0, 0, 0)', JSON.stringify(d));
+    if (scheme === 'light') await H.shot(dp, 'settings-rail');
+    await dp.click('.settings-row[data-panel="cloudsync"]'); await dp.waitForTimeout(150);
+    const c = await dp.evaluate(() => ({ panels: [...document.querySelectorAll('.spanel')].filter(p => p.offsetParent !== null).map(p => p.id), active: [...document.querySelectorAll('.settings-row.active')].map(r => r.dataset.panel), rail: document.getElementById('settingsNav').offsetParent !== null }));
+    H.check(`R3P4 desktop ${scheme}: clicking Cloud Sync shows only that panel`, c.panels.join() === 'panel-cloudsync' && c.active.join() === 'cloudsync' && c.rail, JSON.stringify(c));
+    await H.shot(dp, (scheme === 'dark' ? 'dark-' : '') + 'settings-cloudsync');
+    await H.go(dp, 'dashboard'); await H.go(dp, 'settings');
+    H.check(`R3P4 desktop ${scheme}: returning keeps the last panel`, await dp.evaluate(() => document.getElementById('panel-cloudsync').offsetParent !== null));
+    H.reportErrors(dp, `R3P4 desktop ${scheme}`);
+    await dctx.close();
+  }
 };
 
 // ───────────── main ─────────────

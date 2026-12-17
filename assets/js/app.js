@@ -1794,13 +1794,69 @@ function exportCSV(){
 // ════════════════════════════════
 //  SETTINGS
 // ════════════════════════════════
-function stab(tab,el){
-  document.querySelectorAll('.stab').forEach(t=>t.classList.remove('active'));
-  document.querySelectorAll('.spanel').forEach(p=>p.classList.remove('active'));
-  el.classList.add('active');
-  document.getElementById('panel-'+tab).classList.add('active');
+// Grouped navigation. key = the panel id suffix (#panel-<key>); sum() = live summary shown on phones
+const SETTINGS_GROUPS=[
+  {label:'Budget setup',rows:[
+    {key:'categories',title:'Categories',icon:'bi-tags-fill',color:'#3399FF',sum:()=>plural(S.categories.length,'category','categories')},
+    {key:'needs',title:'Needs Items',icon:'bi-house-fill',color:'#10B981',sum:()=>plural(S.needsItems.length,'item')},
+    {key:'wants',title:'Wants Items',icon:'bi-stars',color:'#A855F7',sum:()=>plural(S.wantsItems.length,'item')},
+    {key:'budgetrule',title:'Budget Rule',icon:'bi-pie-chart-fill',color:'#F97316',sum:()=>{const b=S.budgetRule||{needs:50,wants:30,savings:20};return`${b.needs}/${b.wants}/${b.savings}`;}},
+  ]},
+  {label:'Pay cycle',rows:[
+    {key:'period',title:'Period',icon:'bi-calendar-range-fill',color:'#6366F1',sum:()=>{const p=S.period||{};return p.type==='weekly'?'Weekly · starts '+(['Sunday','Monday','Tuesday','Wednesday','Thursday','Friday','Saturday'][p.startDay]||'Monday'):'Monthly · starts day '+(p.startDay||1);}},
+    {key:'cutoff',title:'CutOff',icon:'bi-scissors',color:'#EF4444',sum:()=>S.cutoff?.enabled&&getCutoffDays().length?'Days '+getCutoffDays().join(', '):'Off'},
+    {key:'rollover',title:'Rollover',icon:'bi-arrow-repeat',color:'#8B5CF6',sum:()=>localStorage.getItem('jns_rollover_auto')==='0'?'Manual':'Auto'},
+  ]},
+  {label:'Preferences',rows:[
+    {key:'currency',title:'Currency',icon:'bi-currency-exchange',color:'#14B8A6',sum:()=>`${S.currency?.symbol||'₱'} · ${S.currency?.format||'en'}`},
+    {key:'appearance',title:'Appearance',icon:'bi-circle-half',color:'#64748B',sum:()=>({system:'System',light:'Light',dark:'Dark'})[S.theme]||'System'},
+    {key:'favorites',title:'Favorites',icon:'bi-star-fill',color:'#F59E0B',sum:()=>(S.favorites||[]).length?plural(S.favorites.length,'favorite'):'None'},
+  ]},
+  {label:'Data',rows:[
+    {key:'data',title:'Backup & Import',icon:'bi-database-fill',color:'#0EA5E9',sum:()=>{const t=localStorage.getItem('jns_last_backup'),d=t?new Date(t):null;return d&&!isNaN(d)?'Last backup '+d.toLocaleDateString('en-US',{month:'short',day:'numeric'}):'Never';}},
+    {key:'cloudsync',title:'Cloud Sync',icon:'bi-cloud-arrow-up-fill',color:'#2563EB',sum:()=>gdriveToken?'Connected':'Not connected'},
+  ]},
+];
+function plural(n,one,many){return n+' '+(n===1?one:(many||one+'s'));}
+let _settingsPanel='categories',_settingsListScroll=0;
+const _phoneMQ=window.matchMedia?window.matchMedia('(max-width: 640px)'):null;
+function isPhone(){return!!(_phoneMQ&&_phoneMQ.matches);}
+function settingsRowFor(key){for(const g of SETTINGS_GROUPS){const r=g.rows.find(r=>r.key===key);if(r)return r;}return null;}
+function renderSettingsNav(){
+  const el=document.getElementById('settingsNav');if(!el)return;
+  el.innerHTML=SETTINGS_GROUPS.map(g=>`<div class="settings-group"><div class="settings-group-label">${esc(g.label)}</div><div class="settings-group-card">${g.rows.map(r=>{
+    let sum='';try{sum=r.sum();}catch(e){}
+    return`<button type="button" class="settings-row${r.key===_settingsPanel?' active':''}" data-panel="${r.key}" onclick="openSettingsPanel(this.dataset.panel)"><span class="settings-icon" style="background:${r.color}"><i class="bi ${r.icon}"></i></span><span class="settings-row-title">${esc(r.title)}</span><span class="settings-row-sum">${esc(sum)}</span><i class="bi bi-chevron-right settings-row-chev" aria-hidden="true"></i></button>`;
+  }).join('')}</div></div>`).join('');
 }
+// Show one panel (phones: full screen with a "‹ Settings" back header; desktop: the right column)
+function openSettingsPanel(key){
+  const panel=document.getElementById('panel-'+key);if(!panel)return;
+  const page=document.getElementById('page-settings'),main=document.querySelector('.main');
+  if(page.classList.contains('settings-list')&&main)_settingsListScroll=main.scrollTop;
+  _settingsPanel=key;
+  document.querySelectorAll('.spanel').forEach(p=>p.classList.toggle('active',p===panel));
+  document.querySelectorAll('#settingsNav .settings-row').forEach(r=>r.classList.toggle('active',r.dataset.panel===key));
+  document.getElementById('spanelTitle').textContent=settingsRowFor(key)?.title||'';
+  page.classList.remove('settings-list');page.classList.add('settings-detail');
+  if(isPhone()&&main)main.scrollTop=0;
+}
+// Phones: back to the list (summaries refreshed, scroll position restored)
+function settingsBack(){
+  const page=document.getElementById('page-settings'),main=document.querySelector('.main');
+  page.classList.remove('settings-detail');page.classList.add('settings-list');
+  renderSettingsNav();
+  if(main)main.scrollTop=_settingsListScroll;
+}
+function stab(tab){openSettingsPanel(tab);} // old name, kept for compatibility
 function renderSettings(){
+  // Opening Settings always starts on the list (phones); desktop keeps the last panel (Categories by default)
+  const page=document.getElementById('page-settings');
+  page.classList.remove('settings-detail');page.classList.add('settings-list');
+  _settingsListScroll=0;
+  document.querySelectorAll('.spanel').forEach(p=>p.classList.toggle('active',p.id==='panel-'+_settingsPanel));
+  document.getElementById('spanelTitle').textContent=settingsRowFor(_settingsPanel)?.title||'';
+  renderSettingsNav();
   document.getElementById('settingPeriod').value=S.period.type||'monthly';
   document.getElementById('settingCurrency').value=S.currency.symbol||'₱';
   document.getElementById('settingNumFormat').value=S.currency.format||'en';
