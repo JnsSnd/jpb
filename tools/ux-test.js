@@ -24,7 +24,7 @@ const URL = BASE + 'index.html';
 const FIXED_TIME = new Date('2026-12-15T10:00:00+08:00');
 const TZ = 'Asia/Manila';
 const PAGES = ['dashboard', 'transactions', 'calendar', 'split', 'goals', 'reports', 'settings'];
-const PHASES = ['baseline', 'phase1', 'phase2', 'phase3', 'phase4', 'phase5', 'phase6', 'phase7', 'phase8', 'phase9', 'final'];
+const PHASES = ['baseline', 'phase1', 'phase2', 'phase3', 'phase4', 'phase5', 'phase6', 'phase7', 'phase8', 'phase9', 'final', 'r3-baseline', 'r3-p1', 'r3-p2', 'r3-p3', 'r3-p4', 'r3-p5', 'r3-final'];
 const SEED = fs.readFileSync(path.join(__dirname, 'seed.js'), 'utf8');
 
 const argPhase = (process.argv.indexOf('--phase') > -1 ? process.argv[process.argv.indexOf('--phase') + 1] : 'baseline');

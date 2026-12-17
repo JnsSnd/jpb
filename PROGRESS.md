@@ -240,3 +240,13 @@ Plus `tools/shots/baseline/` (16 PNGs) and `tools/shots/final/` (37 PNGs). Untou
 - Requested by JNS: at ≤640px the topbar burger (`.menu-btn`) is hidden, because the tab bar's **More** opens the same sidebar. Added inside the tab-bar media block, so the original rule is untouched; desktop never showed the burger, so it is unaffected.
 - New check: "burger menu button hidden on phone". Full regression `--phase final` → 156/156. `tools/shots/final/` refreshed.
 - No cache bump needed: v2 has not been deployed yet, so this ships inside `jns-budget-v2`.
+
+---
+
+# Round 3: 2026-12-17T09:33+08:00
+- Branch: `feature/ux-round3` (from `main` @ `6273be0`)
+- Test deps: `playwright` + `sharp` installed outside the repo in `C:\Users\JONAS\jns-testdeps` → run with `NODE_PATH=C:/Users/JONAS/jns-testdeps/node_modules`.
+
+## Phase 0: Preflight: PASS
+- Tree was clean, `main` up to date. Added phases `r3-baseline, r3-p1 … r3-p5, r3-final` to `tools/ux-test.js`.
+- `node tools/ux-test.js --phase r3-baseline` → **156/156**, 0 page errors. Reference shots: `tools/shots/r3-baseline/`.
