@@ -752,6 +752,94 @@ ASSERT.final = async H => {
   await H.startServer();
 };
 
+// ───────────── Round 3 ─────────────
+const chipNames = page => page.evaluate(() => [...document.querySelectorAll('#txCatChips .cat-chip')].map(c => c.innerText.trim()));
+const selectNames = page => page.evaluate(() => [...document.getElementById('txCat').options].map(o => o.text));
+const sameSet = (a, b) => a.length === b.length && [...a].sort().join('|') === [...b].sort().join('|');
+// Import through the real file input; from Phase 5 on a preview dialog asks first → confirm it
+async function importFile(H, page, obj, name = 'backup.json', confirm = true) {
+  await page.evaluate(() => { const i = document.getElementById('importFile') || document.querySelector('#panel-data input[type=file]'); i.id = i.id || 'importFile'; });
+  await page.setInputFiles('#importFile', { name, mimeType: 'application/json', buffer: Buffer.from(typeof obj === 'string' ? obj : JSON.stringify(obj)) });
+  await page.waitForTimeout(400);
+  const dlg = await page.evaluate(() => document.getElementById('confirmModal').classList.contains('open'));
+  if (dlg && confirm) { await page.click('#confirmOk'); await page.waitForTimeout(400); }
+  return dlg;
+}
+ASSERT['r3-p1'] = async H => {
+  const ctx = await H.newContext('phone');
+  const page = await H.newPage(ctx);
+  await noWarnRule(page);
+  const types = await page.evaluate(() => Object.fromEntries(S.categories.map(c => [c.name, c.type])));
+  H.check('R3P1 seed types: Salary income, Others both, Food & Dining + Savings expense', types.Salary === 'income' && types.Others === 'both' && types['Food & Dining'] === 'expense' && types.Savings === 'expense', JSON.stringify(types));
+  const expected = await page.evaluate(() => ({ exp: S.categories.filter(c => c.type !== 'income').map(c => c.name), inc: S.categories.filter(c => c.type !== 'expense').map(c => c.name) }));
+  await page.tap('#tabAddBtn'); await H.settle(page, 200);
+  let chips = await chipNames(page);
+  H.check('R3P1 Expense chips = expense + both, no Salary', sameSet(chips, expected.exp) && !chips.includes('Salary') && chips.includes('Others'), chips.join(', '));
+  H.check('R3P1 hidden #txCat has the same filtered list (expense)', sameSet(await selectNames(page), chips));
+  await page.tap('#txTypeToggle .seg-income');
+  chips = await chipNames(page);
+  const sel = await page.evaluate(() => getCat(document.getElementById('txCat').value).name);
+  H.check('R3P1 Income chips = Salary + Others only, Salary selected', sameSet(chips, ['Salary', 'Others']) && sel === 'Salary', chips.join(', ') + ' / sel=' + sel);
+  H.check('R3P1 hidden #txCat has the same filtered list (income)', sameSet(await selectNames(page), chips));
+  // Others (both) stays selected when switching type
+  await page.tap('#txCatChips .cat-chip:has-text("Others")'); await page.tap('#txTypeToggle .seg-expense');
+  H.check('R3P1 a "both" category stays selected across the toggle', await page.evaluate(() => getCat(document.getElementById('txCat').value).name === 'Others'));
+  await page.tap('#txTypeToggle .seg-income'); await page.tap('#txCatChips .cat-chip:has-text("Salary")'); await page.tap('#txTypeToggle .seg-expense');
+  const afterSwitch = await page.evaluate(() => ({ n: getCat(document.getElementById('txCat').value).name, chip: document.querySelector('#txCatChips .cat-chip.selected')?.innerText.trim() }));
+  H.check('R3P1 disallowed category is replaced by the first allowed one', afterSwitch.n !== 'Salary' && afterSwitch.n === afterSwitch.chip, JSON.stringify(afterSwitch));
+  await page.evaluate(() => closeTxModal());
+
+  // New category "Catering" (Income) through the modal
+  await page.evaluate(() => { navigate('settings'); openCatModal(); });
+  H.check('R3P1 new category defaults to Expense', await page.evaluate(() => document.querySelector('#catTypeToggle .seg.active')?.dataset.catType === 'expense' && document.getElementById('catType').value === 'expense'));
+  await page.fill('#catName', 'Catering'); await page.click('#catTypeToggle .seg[data-cat-type="income"]');
+  await page.click('#catModal .modal-footer .btn-primary'); await page.waitForTimeout(200);
+  const cat = await page.evaluate(() => S.categories.find(c => c.name === 'Catering'));
+  H.check('R3P1 Catering saved with type income', cat && cat.type === 'income', JSON.stringify(cat));
+  const badge = await page.evaluate(() => [...document.querySelectorAll('#catList > div')].map(r => r.innerText.replace(/\s+/g, ' ').trim()).find(t => t.startsWith('Catering')));
+  H.check('R3P1 category list shows a type badge (Catering Income)', /Catering Income/.test(badge || ''), badge);
+  const badgeColors = await page.evaluate(() => ({ inc: !!document.querySelector('#catList .cat-type-badge.badge-income'), exp: !!document.querySelector('#catList .cat-type-badge.badge-expense'), both: !!document.querySelector('#catList .cat-type-badge.badge-neutral') }));
+  H.check('R3P1 badges: income green, expense red, both neutral', badgeColors.inc && badgeColors.exp && badgeColors.both, JSON.stringify(badgeColors));
+  await page.evaluate(id => openCatModal(id), cat.id);
+  H.check('R3P1 editing a category shows its type', await page.evaluate(() => document.querySelector('#catTypeToggle .seg.active')?.dataset.catType === 'income'));
+  await H.shot(page, 'cat-modal'); await page.evaluate(() => closeCatModal());
+  await page.tap('#tabAddBtn');
+  const expChips = await chipNames(page); await page.tap('#txTypeToggle .seg-income'); const incChips = await chipNames(page);
+  H.check('R3P1 Catering under Income, not under Expense', incChips.includes('Catering') && !expChips.includes('Catering'), incChips.join(', '));
+  await page.evaluate(() => closeTxModal());
+
+  // Editing old data: expense category on an income transaction stays visible + selected
+  const transport = await catIdByName(page, 'Transport');
+  const txId = await page.evaluate(() => { const t = S.transactions.find(t => t.desc === 'Jeep fare'); t.type = 'income'; persist(); return t.id; });
+  await page.evaluate(id => openTxModal(id), txId); await H.settle(page, 200);
+  const ed = await page.evaluate(() => ({ seg: document.querySelector('#txTypeToggle .seg.active').dataset.type, cat: document.getElementById('txCat').value, chip: document.querySelector('#txCatChips .cat-chip.selected')?.dataset.cat, chips: [...document.querySelectorAll('#txCatChips .cat-chip')].map(c => c.innerText.trim()) }));
+  H.check('R3P1 edit: mismatched category still shown + selected', ed.seg === 'income' && ed.cat === transport && ed.chip === transport && ed.chips.includes('Salary'), JSON.stringify(ed));
+  await page.tap('#txSaveBtn'); await page.waitForTimeout(200);
+  H.check('R3P1 edit save keeps the category unchanged', await page.evaluate(([id, c]) => S.transactions.find(t => t.id === id).catId === c, [txId, transport]));
+  // Favorite with a mismatched category keeps it
+  await page.evaluate(c => { S.favorites = [{ id: 'fx1', desc: 'Odd one', amount: 5, catId: c, type: 'income' }]; persist(); }, transport);
+  await page.tap('#tabAddBtn'); await page.tap('#txFavRow .fav-chip >> nth=0');
+  const fv = await page.evaluate(() => ({ type: document.getElementById('txType').value, cat: document.getElementById('txCat').value, chip: document.querySelector('#txCatChips .cat-chip.selected')?.dataset.cat }));
+  H.check('R3P1 favorite keeps its (mismatched) category', fv.type === 'income' && fv.cat === transport && fv.chip === transport, JSON.stringify(fv));
+  await page.evaluate(() => { closeTxModal(); S.favorites = []; persist(); });
+
+  // Old localStorage without types → assigned at startup and persisted
+  await page.evaluate(() => { const c = JSON.parse(localStorage.getItem('jns_cats')); c.forEach(x => delete x.type); c.push({ id: 'roll1', name: 'Budget Rollover', color: '#8B5CF6', icon: 'bi-arrow-repeat', _isRollover: true }); localStorage.setItem('jns_cats', JSON.stringify(c)); });
+  await page.reload({ waitUntil: 'load' }); await H.settle(page);
+  const st = await page.evaluate(() => ({ t: Object.fromEntries(S.categories.map(c => [c.name, c.type])), saved: JSON.parse(localStorage.getItem('jns_cats')).every(c => c.type) }));
+  H.check('R3P1 old stored categories get types on load (Catering → expense by rule, rollover → income)', st.t.Salary === 'income' && st.t.Others === 'both' && st.t.Catering === 'expense' && st.t['Budget Rollover'] === 'income' && st.saved, JSON.stringify(st.t));
+
+  // Import a backup whose categories have no type
+  const old = await page.evaluate(() => { const o = JSON.parse(JSON.stringify(S)); o.categories.forEach(c => delete c.type); delete o.favorites; delete o.theme; return o; });
+  old.categories.push({ id: 'cat-income-x', name: 'SALARY', color: '#10B981', icon: 'bi-briefcase' });
+  await H.go(page, 'settings');
+  await importFile(H, page, old, 'old-no-types.json');
+  const it = await page.evaluate(() => S.categories.map(c => c.name + ':' + c.type));
+  H.check('R3P1 import without types → typed by the rules (case-insensitive)', it.includes('Salary:income') && it.includes('SALARY:income') && it.includes('Others:both') && it.includes('Food & Dining:expense') && it.every(s => /:(income|expense|both)$/.test(s)), it.join(', '));
+  H.reportErrors(page, 'R3P1 phone');
+  await ctx.close();
+};
+
 // ───────────── main ─────────────
 (async () => {
   await startServer();

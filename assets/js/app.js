@@ -9,15 +9,15 @@ let _testDateOffset=null; // declared early so getNow() can reference it
 function uid(){return Date.now().toString(36)+Math.random().toString(36).slice(2,7)}
 
 function defaultCats(){return[
-  {id:uid(),name:'Food & Dining',color:'#FF6B6B',icon:'bi-cup-hot'},
-  {id:uid(),name:'Transport',color:'#3399FF',icon:'bi-car-front'},
-  {id:uid(),name:'Utilities',color:'#F59E0B',icon:'bi-lightning-charge'},
-  {id:uid(),name:'Entertainment',color:'#A855F7',icon:'bi-film'},
-  {id:uid(),name:'Health',color:'#10B981',icon:'bi-heart-pulse'},
-  {id:uid(),name:'Shopping',color:'#EC4899',icon:'bi-bag'},
-  {id:uid(),name:'Salary',color:'#10B981',icon:'bi-briefcase'},
-  {id:uid(),name:'Savings',color:'#3399FF',icon:'bi-piggy-bank'},
-  {id:uid(),name:'Others',color:'#94A3B8',icon:'bi-three-dots'},
+  {id:uid(),name:'Food & Dining',color:'#FF6B6B',icon:'bi-cup-hot',type:'expense'},
+  {id:uid(),name:'Transport',color:'#3399FF',icon:'bi-car-front',type:'expense'},
+  {id:uid(),name:'Utilities',color:'#F59E0B',icon:'bi-lightning-charge',type:'expense'},
+  {id:uid(),name:'Entertainment',color:'#A855F7',icon:'bi-film',type:'expense'},
+  {id:uid(),name:'Health',color:'#10B981',icon:'bi-heart-pulse',type:'expense'},
+  {id:uid(),name:'Shopping',color:'#EC4899',icon:'bi-bag',type:'expense'},
+  {id:uid(),name:'Salary',color:'#10B981',icon:'bi-briefcase',type:'income'},
+  {id:uid(),name:'Savings',color:'#3399FF',icon:'bi-piggy-bank',type:'expense'},
+  {id:uid(),name:'Others',color:'#94A3B8',icon:'bi-three-dots',type:'both'},
 ]}
 function defaultNeeds(){return[
   {id:uid(),name:'Internet Bill',amount:1500,catId:'',active:true},
@@ -51,9 +51,22 @@ function readThemePref(){
   return THEMES.includes(raw)?raw:'system'; // also accept a plain (non-JSON) value
 }
 // Fill in fields that older data / older JSON backups don't have, so they keep loading
+// Category type: which side of Add Transaction a category shows on ('both' = income and expense)
+const CAT_TYPES=['expense','income','both'];
+function defaultCatType(c){
+  if(c&&c._isRollover)return'income'; // rollover transactions are income
+  const n=String(c&&c.name||'').trim().toLowerCase();
+  return n==='salary'?'income':n==='others'?'both':'expense';
+}
+function catAllowed(c,type){return!!c&&(c.type===type||c.type==='both');}
+// Returns true when something had to be filled in (so the caller can persist)
 function normalizeState(){
-  if(!Array.isArray(S.favorites))S.favorites=[];
-  if(!THEMES.includes(S.theme))S.theme='system';
+  let changed=false;
+  if(!Array.isArray(S.favorites)){S.favorites=[];changed=true;}
+  if(!THEMES.includes(S.theme)){S.theme='system';changed=true;}
+  if(!Array.isArray(S.categories)){S.categories=defaultCats();changed=true;}
+  S.categories.forEach(c=>{if(c&&!CAT_TYPES.includes(c.type)){c.type=defaultCatType(c);changed=true;}});
+  return changed;
 }
 function persist(){
   DB.set('jns_tx',S.transactions);DB.set('jns_cats',S.categories);DB.set('jns_goals',S.goals);
@@ -75,7 +88,7 @@ let S=loadState();
 (function ensureSavingsCategory(){
   const hasSavings=S.categories.some(c=>c.name.toLowerCase().includes('saving'));
   if(!hasSavings){
-    S.categories.push({id:uid(),name:'Savings',color:'#3399FF',icon:'bi-piggy-bank'});
+    S.categories.push({id:uid(),name:'Savings',color:'#3399FF',icon:'bi-piggy-bank',type:'expense'});
     persist();
   }
 })();
@@ -84,10 +97,12 @@ let S=loadState();
 (function ensureRolloverCategory(){
   const has=S.categories.some(c=>c._isRollover);
   if(!has&&S.cutoff?.enabled){
-    S.categories.push({id:uid(),name:'Budget Rollover',color:'#8B5CF6',icon:'bi-arrow-repeat',_isRollover:true});
+    S.categories.push({id:uid(),name:'Budget Rollover',color:'#8B5CF6',icon:'bi-arrow-repeat',_isRollover:true,type:'income'});
     persist();
   }
 })();
+// Existing data from before category types: assign them once (Salary → income, Others → both, rest → expense)
+if(normalizeState())persist();
 
 // ════════════════════════════════
 //  HELPERS
@@ -803,6 +818,7 @@ let editTxId=null;
 function openTxModal(id){
   editTxId=id||null;
   const tx=id?S.transactions.find(t=>t.id===id):null;
+  _txKeepCatId=tx?.catId||null;
   const type=tx?.type||'expense';
   document.getElementById('txModalTitle').textContent=id?'Edit Transaction':'Add Transaction';
   document.getElementById('txType').value=type;
@@ -822,25 +838,30 @@ function openTxModal(id){
   // Focus synchronously (still inside the tap) so iOS opens the decimal keypad. Not when editing.
   if(!id)document.getElementById('txAmount').focus();
 }
-// Categories ordered by how often they're used for this type, then overall, then by name
+// A category that must stay visible even if its type doesn't match (the edited tx's or an applied favorite's),
+// so old data is never silently re-categorised
+let _txKeepCatId=null;
+function txCatVisible(c,type){return catAllowed(c,type)||(!!c&&!!_txKeepCatId&&c.id===_txKeepCatId);}
+// Categories for this type (its own + 'both'), ordered by how often they're used for this type, then overall, then by name
 function txCatOrder(type){
   const byType={},all={};
   S.transactions.forEach(t=>{all[t.catId]=(all[t.catId]||0)+1;if(t.type===type)byType[t.catId]=(byType[t.catId]||0)+1;});
-  return[...S.categories].sort((a,b)=>(byType[b.id]||0)-(byType[a.id]||0)||(all[b.id]||0)-(all[a.id]||0)||a.name.localeCompare(b.name));
+  return S.categories.filter(c=>txCatVisible(c,type)).sort((a,b)=>(byType[b.id]||0)-(byType[a.id]||0)||(all[b.id]||0)-(all[a.id]||0)||a.name.localeCompare(b.name));
 }
 function populateTxCatSelect(type, selectedCatId){
   const sel=document.getElementById('txCat');
-  sel.innerHTML=sortedCats().map(c=>`<option value="${esc(c.id)}">${esc(c.name)}</option>`).join('');
-  if(selectedCatId){
+  const list=sortedCats().filter(c=>txCatVisible(c,type)); // same filtered list as the chips
+  sel.innerHTML=list.map(c=>`<option value="${esc(c.id)}">${esc(c.name)}</option>`).join('');
+  const salary=list.find(c=>c.name.toLowerCase()==='salary');
+  if(selectedCatId&&list.some(c=>c.id===selectedCatId)){
     sel.value=selectedCatId;
-  } else if(type==='income'){
-    // Default to Salary category for income
-    const salaryCat=S.categories.find(c=>c.name.toLowerCase()==='salary');
-    if(salaryCat)sel.value=salaryCat.id;
+  } else if(type==='income'&&salary){
+    sel.value=salary.id; // Default to Salary category for income
   } else {
-    // Expense: preselect the most-used expense category (first chip)
-    const first=txCatOrder(type).find(c=>!c._isRollover);
-    if(first)sel.value=first.id;
+    // Otherwise preselect the most-used allowed category (first chip)
+    const order=txCatOrder(type);
+    const first=order.find(c=>!c._isRollover)||order[0];
+    sel.value=first?first.id:'';
   }
   renderTxCatChips();
 }
@@ -868,7 +889,9 @@ function syncTxTypeToggle(type){
 function setTxType(type){
   document.getElementById('txType').value=type;
   syncTxTypeToggle(type);
-  if(!editTxId)populateTxCatSelect(type,null);else renderTxCatChips();
+  // Keep the selected category if it's allowed for the new type, else pick the first allowed one
+  const cur=document.getElementById('txCat').value;
+  populateTxCatSelect(type,txCatVisible(S.categories.find(c=>c.id===cur),type)?cur:null);
 }
 function setTxDateOffset(daysBack){
   const n=getNow();
@@ -983,8 +1006,10 @@ function renderFavRow(show){
 }
 function applyFavorite(id){
   const f=(S.favorites||[]).find(x=>x.id===id);if(!f)return;
-  setTxType(f.type);
-  if(S.categories.some(c=>c.id===f.catId)){selectTxCat(f.catId);scrollTxCatChips();}
+  _txKeepCatId=f.catId; // a favorite keeps its category even if its type doesn't match
+  document.getElementById('txType').value=f.type;
+  syncTxTypeToggle(f.type);
+  populateTxCatSelect(f.type,f.catId);
   document.getElementById('txAmount').value=f.amount;
   document.getElementById('txDesc').value=f.desc; // date stays as is (today by default)
   document.getElementById('txSaveFav').checked=false;
@@ -1854,15 +1879,23 @@ function openCatModal(id){
   document.getElementById('catName').value=cat?.name||'';
   document.getElementById('catColor').value=cat?.color||'#3399FF';
   document.getElementById('catIcon').value=cat?.icon||'bi-tag';
+  setCatType(cat?(CAT_TYPES.includes(cat.type)?cat.type:defaultCatType(cat)):'expense'); // new categories default to Expense
   updateCatPreview();
   document.getElementById('catModal').classList.add('open');
 }
 function closeCatModal(){document.getElementById('catModal').classList.remove('open')}
+function setCatType(type){
+  document.getElementById('catType').value=type;
+  document.querySelectorAll('#catTypeToggle .seg').forEach(b=>b.classList.toggle('active',b.dataset.catType===type));
+  updateCatPreview();
+}
+const CAT_TYPE_LABEL={income:'Income',expense:'Expense',both:'Both'};
+function catTypeBadge(c){const t=CAT_TYPES.includes(c.type)?c.type:defaultCatType(c);return`<span class="badge cat-type-badge ${t==='income'?'badge-income':t==='expense'?'badge-expense':'badge-neutral'}">${CAT_TYPE_LABEL[t]}</span>`;}
 function updateCatPreview(){
   const name=document.getElementById('catName').value||'Category Name';
   const color=document.getElementById('catColor').value;
   const icon=document.getElementById('catIcon').value||'bi-tag';
-  document.getElementById('catPreview').innerHTML=`<i class="bi ${icon}" style="color:${color};font-size:20px"></i><span style="font-weight:500">${name}</span><span class="badge badge-neutral" style="margin-left:auto">${icon}</span>`;
+  document.getElementById('catPreview').innerHTML=`<i class="bi ${esc(icon)}" style="color:${esc(color)};font-size:20px"></i><span style="font-weight:500">${esc(name)}</span>${catTypeBadge({type:document.getElementById('catType').value})}<span class="badge badge-neutral" style="margin-left:auto">${esc(icon)}</span>`;
 }
 document.getElementById('catName').addEventListener('input',updateCatPreview);
 document.getElementById('catColor').addEventListener('input',updateCatPreview);
@@ -1871,9 +1904,10 @@ function saveCat(){
   const name=document.getElementById('catName').value.trim();
   const color=document.getElementById('catColor').value;
   const icon=document.getElementById('catIcon').value.trim()||'bi-tag';
+  const tv=document.getElementById('catType').value,type=CAT_TYPES.includes(tv)?tv:'expense';
   if(!name){toast('Enter a category name','error');return;}
-  if(editCatId){const i=S.categories.findIndex(c=>c.id===editCatId);S.categories[i]={...S.categories[i],name,color,icon};}
-  else S.categories.push({id:uid(),name,color,icon});
+  if(editCatId){const i=S.categories.findIndex(c=>c.id===editCatId);S.categories[i]={...S.categories[i],name,color,icon,type};}
+  else S.categories.push({id:uid(),name,color,icon,type});
   persist();closeCatModal();renderCatList();toast('Category saved','success');
 }
 function deleteCat(id){
@@ -1885,7 +1919,7 @@ function deleteCat(id){
 function renderCatList(){
   document.getElementById('catList').innerHTML=sortedCats().map(c=>`
     <div style="display:flex;align-items:center;justify-content:space-between;padding:10px 0;border-bottom:1px solid var(--border)">
-      <div class="gap-8"><i class="bi ${c.icon}" style="color:${c.color};font-size:16px"></i><span style="font-weight:500">${c.name}</span></div>
+      <div class="gap-8" style="min-width:0"><i class="bi ${esc(c.icon)}" style="color:${esc(c.color)};font-size:16px"></i><span style="font-weight:500">${esc(c.name)}</span>${catTypeBadge(c)}</div>
       <div class="gap-6">
         <button class="btn btn-icon btn-sm" onclick="openCatModal('${c.id}')"><i class="bi bi-pencil"></i></button>
         <button class="btn btn-icon btn-sm" onclick="deleteCat('${c.id}')"><i class="bi bi-trash3"></i></button>
@@ -2263,7 +2297,7 @@ function getRolloverCat(){
   // Find or create the Rollover category
   let cat=S.categories.find(c=>c._isRollover);
   if(!cat){
-    cat={id:uid(),name:'Budget Rollover',color:'#8B5CF6',icon:'bi-arrow-repeat',_isRollover:true};
+    cat={id:uid(),name:'Budget Rollover',color:'#8B5CF6',icon:'bi-arrow-repeat',_isRollover:true,type:'income'};
     S.categories.push(cat);
     persist();
   }

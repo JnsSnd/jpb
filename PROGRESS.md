@@ -250,3 +250,9 @@ Plus `tools/shots/baseline/` (16 PNGs) and `tools/shots/final/` (37 PNGs). Untou
 ## Phase 0: Preflight: PASS
 - Tree was clean, `main` up to date. Added phases `r3-baseline, r3-p1 … r3-p5, r3-final` to `tools/ux-test.js`.
 - `node tools/ux-test.js --phase r3-baseline` → **156/156**, 0 page errors. Reference shots: `tools/shots/r3-baseline/`.
+
+## Phase 1: Category type (Income / Expense / Both): PASS
+- **Data:** every category has `type`. `defaultCats()` and the Savings and Rollover auto-inject (plus `getRolloverCat()`) set it. `normalizeState()` fills in missing types (case-insensitive: `salary`→income, `others`→both, `_isRollover`→income, everything else→expense) and now also runs once at startup (it persists only if something changed), so existing phones and old imports both get types. `normalizeState()` now returns a "changed" flag.
+- **UI:** the category modal has an Expense | Income | Both `.seg-toggle seg-3` (`#catTypeToggle` + hidden `#catType`, default Expense), the category list shows a type badge, and the category preview and list rows are now escaped.
+- **Add/Edit:** `txCatOrder()`, the chips and the hidden `#txCat` show only `c.type===type||'both'`. The toggle keeps an allowed selection, otherwise it picks Salary (income) or the most-used allowed category. The edited transaction's category, or an applied favorite's, is kept visible and selected even if its type doesn't match (`_txKeepCatId`). The Transactions filter, Calendar, Reports and Budget Rule are not filtered.
+- **Tests:** `--phase r3-p1` → **175/175** (19 new checks: seed types, chip sets per type, select in sync, Catering income, badges, mismatched edit and favorite, old localStorage, import without types).

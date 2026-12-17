@@ -606,3 +606,7 @@ html,body{overscroll-behavior:none;-webkit-tap-highlight-color:transparent;}
   .tx-modal.editing .modal-footer .btn{grid-column:1/-1;}
   .date-chip{padding:8px 10px;}
 }
+
+/* ═══ Round 3 ═══ */
+/* Category type badge (Settings → Categories) */
+.cat-type-badge{font-size:10.5px;padding:2px 8px;flex-shrink:0;margin-left:2px;}
