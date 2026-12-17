@@ -54,7 +54,7 @@ Every path is relative, so the app works from the `/jpb/` subfolder.
 
 The home-screen app has **its own separate storage**. It does not see data from Safari, another browser or another computer. To bring your data over:
 
-- **Backup file:** in the old copy go to **Settings → Backup & Restore → Export JSON Backup**. Then in the home-screen app use **Import JSON Backup** and pick that file (for example from the Files app or iCloud Drive).
+- **Backup file:** in the old copy go to **Settings → Backup & Import → Export JSON Backup**. Then in the home-screen app use **Settings → Backup & Import → Import JSON Backup** and pick that file (for example from the Files app or iCloud Drive).
 - **Google Drive:** connect **Google Drive Backup** in the old copy and sync. Then connect it in the home-screen app (online) and use **Restore from Drive**.
 
 ## 4. Updating the app
@@ -64,6 +64,14 @@ After you change **any** app file (HTML, CSS, JS, fonts, icons):
 1. Open `sw.js` and bump `CACHE_VERSION`. It is currently `'jns-budget-v2'`, so the next one is `'jns-budget-v3'`.
 2. If you added a new asset file, add its path to `APP_FILES` (as `./path/to/file`). Run `node tools/check-sw-files.js` to confirm every path exists.
 3. Push to `main`. The next time the phone opens the app online, it downloads the new files, deletes the old cache and shows the **"New version ready"** bar. Tap **Refresh**.
+
+## Backups
+
+- The backup file is **always called `jns-budget-backup.json`** (no date in the name), so you keep one up-to-date copy instead of a pile of dated files.
+- **On iPhone:** tap **Back up now** (dashboard banner) or **Settings → Backup & Import → Export JSON Backup** → **Save to Files** → pick **the same folder every time** (e.g. iCloud Drive › JNS Budget) → when iOS says the file already exists, tap **Replace**.
+- The file also records when it was made and how many transactions, categories and goals it holds.
+- **Restoring** (Import JSON Backup) never replaces your data straight away. A dialog first shows the backup's date (or "Unknown date (older backup)" for files made before v3) and the counts in the backup vs. on this phone. It warns in red if **transactions on this phone are not in the backup and would be removed**, or if the phone has changes newer than the backup. Only **Replace my data** restores. Cancel changes nothing.
+- **Google Drive Cloud Sync** already keeps one always-latest copy (`jns-budget-cloud.json`) automatically when Auto-sync is on.
 
 ## ⚠️ Warnings
 

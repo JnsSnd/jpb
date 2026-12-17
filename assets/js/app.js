@@ -219,10 +219,14 @@ function spliceWithUndo(key,i){
 }
 // In-app confirm dialog (replaces the native browser pop-up for destructive bulk actions). Resolves true/false.
 let _confirmResolve=null;
-function confirmDialog({title,message,okLabel='Delete',icon='bi-exclamation-triangle-fill'}){
-  document.getElementById('confirmTitle').innerHTML=`<i class="bi ${icon}" style="color:var(--red)"></i> ${esc(title)}`;
-  document.getElementById('confirmMsg').textContent=message;
-  document.getElementById('confirmOk').innerHTML=`<i class="bi bi-check-lg"></i> ${esc(okLabel)}`;
+// html: optional pre-escaped markup instead of the plain-text message. danger=false → primary (non-red) confirm button.
+function confirmDialog({title,message,html,okLabel='Delete',icon='bi-exclamation-triangle-fill',danger=true}){
+  document.getElementById('confirmTitle').innerHTML=`<i class="bi ${icon}" style="color:${danger?'var(--red)':'var(--accent)'}"></i> ${esc(title)}`;
+  const msg=document.getElementById('confirmMsg');
+  if(html!=null)msg.innerHTML=html;else msg.textContent=message;
+  const ok=document.getElementById('confirmOk');
+  ok.className='btn '+(danger?'btn-danger-solid':'btn-primary');
+  ok.innerHTML=`<i class="bi bi-check-lg"></i> ${esc(okLabel)}`;
   document.getElementById('confirmModal').classList.add('open');
   if(_confirmResolve)_confirmResolve(false);
   return new Promise(res=>{_confirmResolve=res;});
@@ -2206,9 +2210,15 @@ function resetBudgetRule(){
 //  DATA MANAGEMENT
 // ════════════════════════════════
 // Backup: iPhone Share sheet (Save to Files / iCloud / Messenger) when available, else a download
+// Always the same name, so iOS Files offers "Replace" instead of piling up dated copies
+const BACKUP_FILE_NAME='jns-budget-backup.json';
+// What goes into a backup file: the state plus a _backup info block (never stored in S itself)
+function backupPayload(){
+  return{...S,_backup:{app:'JNS Budget',exportedAt:getNow().toISOString(),txCount:S.transactions.length,catCount:S.categories.length,goalCount:(S.goals||[]).length}};
+}
 async function exportData(){
-  const json=JSON.stringify(S,null,2);
-  const name='jns-budget-backup-'+ymd()+'.json';
+  const json=JSON.stringify(backupPayload(),null,2);
+  const name=BACKUP_FILE_NAME;
   let file=null;
   try{file=new File([json],name,{type:'application/json'});}catch(e){}
   if(file&&navigator.canShare&&navigator.canShare({files:[file]})){
@@ -2256,10 +2266,51 @@ function renderBackupStatus(){
   el.innerHTML=`<i class="bi bi-clock-history"></i> Last backup: <strong>${d&&!isNaN(d)?d.toLocaleString('en-US',{month:'short',day:'numeric',year:'numeric',hour:'numeric',minute:'2-digit'}):'Never'}</strong>`;
 }
 function importData(e){
-  const file=e.target.files[0];if(!file)return;
+  const input=e.target,file=input.files&&input.files[0];
+  input.value=''; // so picking the same file again still fires "change"
+  if(!file)return;
   const r=new FileReader();
-  r.onload=ev=>{try{const imp=JSON.parse(ev.target.result);if(!imp.transactions)throw 0;S=imp;normalizeState();persist();navigate('dashboard');toast('Data imported','success');}catch{toast('Invalid backup file','error');}};
+  r.onload=ev=>{
+    let imp;
+    try{imp=JSON.parse(ev.target.result);if(!imp||typeof imp!=='object'||!Array.isArray(imp.transactions))throw 0;}
+    catch{toast('Invalid backup file','error');return;}
+    confirmImport(imp);
+  };
   r.readAsText(file);
+}
+// When a transaction was created, from its uid() (base36 Date.now() + 5 random chars); 0 if unknown
+function txCreatedAt(t){
+  const u=Date.parse(t&&t.updatedAt);if(!isNaN(u))return u;
+  const ms=parseInt(String(t&&t.id||'').slice(0,-5),36);
+  return ms>1.5e12&&ms<Date.now()+3e10?ms:0;
+}
+// Preview what a restore does, warn about data that would be lost, replace S only after confirming
+function restorePreview(imp){
+  const info=imp._backup&&typeof imp._backup==='object'?imp._backup:null;
+  const at=info&&info.exportedAt?new Date(info.exportedAt):null;
+  const hasDate=!!(at&&!isNaN(at));
+  const ids=new Set(imp.transactions.map(t=>t&&t.id));
+  const missing=S.transactions.filter(t=>!ids.has(t.id)).length;
+  const newest=S.transactions.reduce((m,t)=>Math.max(m,txCreatedAt(t)),0);
+  const newerOnDevice=hasDate&&newest>at.getTime()+6e4; // this device changed after the backup was made
+  const n=a=>Array.isArray(a)?a.length:0;
+  const rows=[['Transactions',n(imp.transactions),n(S.transactions)],['Categories',n(imp.categories),n(S.categories)],['Goals',n(imp.goals),n(S.goals)]];
+  const dt=d=>d.toLocaleString('en-US',{month:'short',day:'numeric',year:'numeric',hour:'numeric',minute:'2-digit'});
+  const warns=[];
+  if(missing)warns.push(`⚠ ${missing} transaction${missing===1?' on this device is':'s on this device are'} not in this backup and will be removed.`);
+  if(newerOnDevice)warns.push(`⚠ This device has changes from ${dt(new Date(newest))}, after this backup was made.`);
+  const html=`<div class="restore-date"><i class="bi bi-calendar-check"></i> ${hasDate?'Backup from <strong>'+esc(dt(at))+'</strong>':'<strong>Unknown date (older backup)</strong>'}</div>
+    <table class="restore-table"><thead><tr><th></th><th>Backup</th><th>This device</th></tr></thead><tbody>${rows.map(r=>`<tr><td>${r[0]}</td><td>${r[1]}</td><td>${r[2]}</td></tr>`).join('')}</tbody></table>
+    ${warns.map(w=>`<div class="restore-warn">${esc(w)}</div>`).join('')}
+    <p class="restore-note">Everything on this device will be replaced by the backup.</p>`;
+  return{html,warn:warns.length>0,missing,newerOnDevice,hasDate};
+}
+async function confirmImport(imp){
+  const p=restorePreview(imp);
+  const ok=await confirmDialog({title:'Restore this backup?',html:p.html,okLabel:'Replace my data',icon:p.warn?'bi-exclamation-triangle-fill':'bi-arrow-counterclockwise',danger:p.warn});
+  if(!ok)return;
+  delete imp._backup;
+  S=imp;normalizeState();persist();navigate('dashboard');toast('Data imported','success');
 }
 async function clearAllData(){
   const ok=await confirmDialog({title:'Delete all data?',message:'This permanently deletes every transaction, category, goal and setting stored on this device. It cannot be undone — export a backup first if you might need it.',okLabel:'Delete everything'});

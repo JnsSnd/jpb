@@ -156,7 +156,8 @@ ASSERT.phase1 = async H => {
   await page.evaluate(() => { localStorage.removeItem('jns_last_backup'); Object.defineProperty(navigator, 'canShare', { value: undefined, configurable: true }); });
   const [dl] = await Promise.all([page.waitForEvent('download', { timeout: 5000 }), page.evaluate(() => exportData())]);
   H.check('P1 exportData falls back to a download', !!dl, dl && dl.suggestedFilename());
-  H.check('P1 backup file name has local date', dl && dl.suggestedFilename() === 'jns-budget-backup-2026-12-15.json', dl && dl.suggestedFilename());
+  const expName = PHASES.indexOf(H.argPhase) >= PHASES.indexOf('r3-p5') ? 'jns-budget-backup.json' : 'jns-budget-backup-2026-12-15.json'; // round 3: one fixed name
+  H.check('P1 backup file name (' + expName + ')', dl && dl.suggestedFilename() === expName, dl && dl.suggestedFilename());
   const dlPath = dl && await dl.path(); const body = dlPath ? JSON.parse(require('fs').readFileSync(dlPath, 'utf8')) : {};
   H.check('P1 backup JSON contains all transactions', Array.isArray(body.transactions) && body.transactions.length === 20, body.transactions && body.transactions.length);
   H.check('P1 jns_last_backup set after download', !!(await page.evaluate(() => localStorage.getItem('jns_last_backup'))));
@@ -608,8 +609,7 @@ ASSERT.phase8 = async H => {
   // Import an old-format backup (no favorites key)
   const oldBackup = await page.evaluate(() => { const o = JSON.parse(JSON.stringify(S)); delete o.favorites; o.transactions = o.transactions.slice(0, 5); return JSON.stringify(o); });
   await H.go(page, 'settings'); await page.click('.settings-row[data-panel="data"]');
-  await page.setInputFiles('#panel-data input[type=file]', { name: 'old-backup.json', mimeType: 'application/json', buffer: Buffer.from(oldBackup) });
-  await page.waitForTimeout(400);
+  await importFile(H, page, oldBackup, 'old-backup.json'); // confirms the round-3 restore preview when it appears
   const imp = await page.evaluate(() => ({ favs: S.favorites, n: S.transactions.length, ls: localStorage.getItem('jns_favs') }));
   H.check('P8 old backup without favorites imports cleanly → favorites = []', Array.isArray(imp.favs) && imp.favs.length === 0 && imp.n === 5 && imp.ls === '[]', JSON.stringify(imp));
   await page.tap('#tabAddBtn');
@@ -1078,6 +1078,80 @@ ASSERT['r3-p4'] = async H => {
     H.reportErrors(dp, `R3P4 desktop ${scheme}`);
     await dctx.close();
   }
+};
+
+ASSERT['r3-p5'] = async H => {
+  const fs = require('fs');
+  const ctx = await H.newContext('phone');
+  const page = await H.newPage(ctx);
+  await noWarnRule(page);
+  await page.evaluate(() => Object.defineProperty(navigator, 'canShare', { value: undefined, configurable: true }));
+  const [dl] = await Promise.all([page.waitForEvent('download', { timeout: 5000 }), page.evaluate(() => exportData())]);
+  const name = dl && dl.suggestedFilename();
+  const body = JSON.parse(fs.readFileSync(await dl.path(), 'utf8'));
+  H.check('R3P5 export file name is exactly jns-budget-backup.json', name === 'jns-budget-backup.json', name);
+  H.check('R3P5 backup has _backup {app, exportedAt, txCount 20, catCount 9, goalCount 0}', body._backup && body._backup.app === 'JNS Budget' && body._backup.exportedAt === H.FIXED_TIME.toISOString() && body._backup.txCount === 20 && body._backup.catCount === 9 && body._backup.goalCount === 0 && body.transactions.length === 20, JSON.stringify(body._backup));
+  H.check('R3P5 S has no _backup key; storage neither', await page.evaluate(() => !('_backup' in S) && !Object.keys(localStorage).some(k => (localStorage.getItem(k) || '').includes('_backup'))));
+  H.check('R3P5 CSV export name unchanged', await page.evaluate(() => /a\.download='jns-budget-export\.csv'/.test(exportCSV.toString())));
+  const share = await page.evaluate(async () => { let got = null; Object.defineProperty(navigator, 'canShare', { value: () => true, configurable: true }); Object.defineProperty(navigator, 'share', { value: async d => { got = d.files[0].name; }, configurable: true }); localStorage.removeItem('jns_last_backup'); await exportData(); return { got, marked: !!localStorage.getItem('jns_last_backup') }; });
+  H.check('R3P5 Share-sheet path uses the same name + marks backup done', share.got === 'jns-budget-backup.json' && share.marked, JSON.stringify(share));
+  const before = await page.evaluate(() => JSON.stringify(S.transactions));
+  // 1) same file → date, no warning, confirm → same data
+  await H.go(page, 'settings'); await page.tap('.settings-row[data-panel="data"]');
+  let dlg = await importFile(H, page, body, name, false);
+  let d = await page.evaluate(() => ({ open: document.getElementById('confirmModal').classList.contains('open'), title: document.getElementById('confirmTitle').innerText.trim(), msg: document.getElementById('confirmMsg').innerText, ok: document.getElementById('confirmOk').innerText.trim(), danger: document.getElementById('confirmOk').classList.contains('btn-danger-solid'), warn: document.querySelectorAll('#confirmMsg .restore-warn').length, val: document.getElementById('importFile').value }));
+  H.check('R3P5 same file → "Restore this backup?" with date, counts, no warning, non-danger', dlg && d.title === 'Restore this backup?' && /Backup from Dec 15, 2026, 10:00 AM/.test(d.msg) && /Transactions\s+20\s+20/.test(d.msg) && d.warn === 0 && !d.danger && d.ok === 'Replace my data', JSON.stringify(d));
+  H.check('R3P5 file input value reset after picking', d.val === '');
+  await H.shot(page, 'restore-same');
+  await page.click('#confirmOk'); await page.waitForTimeout(300);
+  H.check('R3P5 confirm → data identical, no _backup in S', await page.evaluate(b => JSON.stringify(S.transactions) === b && !('_backup' in S) && document.getElementById('page-dashboard').classList.contains('active'), before));
+  // 2) add 2 tx → import earlier file → warning
+  await page.evaluate(() => { const c = S.categories[0].id; S.transactions.push({ id: uid(), type: 'expense', amount: 11, desc: 'New A', catId: c, date: ymd() }, { id: uid(), type: 'expense', amount: 22, desc: 'New B', catId: c, date: ymd() }); persist(); });
+  await H.go(page, 'settings'); await page.tap('.settings-row[data-panel="data"]');
+  dlg = await importFile(H, page, body, name, false);
+  d = await page.evaluate(() => ({ msg: document.getElementById('confirmMsg').innerText, danger: document.getElementById('confirmOk').classList.contains('btn-danger-solid'), warn: [...document.querySelectorAll('#confirmMsg .restore-warn')].map(w => w.textContent) }));
+  H.check('R3P5 2 new tx → red warning "2 transactions … will be removed", danger button', dlg && d.warn.some(w => /⚠ 2 transactions on this device are not in this backup and will be removed\./.test(w)) && d.danger && /Transactions\s+20\s+22/.test(d.msg), JSON.stringify(d));
+  await H.shot(page, 'restore-warning');
+  await page.click('#confirmCancel'); await page.waitForTimeout(200);
+  H.check('R3P5 Cancel keeps the 2 new transactions', await page.evaluate(() => S.transactions.length === 22 && JSON.parse(localStorage.getItem('jns_tx')).length === 22));
+  // same file again → dialog again (input was reset), confirm → gone
+  dlg = await importFile(H, page, body, name, false);
+  H.check('R3P5 picking the same file again opens the dialog again', dlg);
+  await page.click('#confirmOk'); await page.waitForTimeout(300);
+  H.check('R3P5 confirm → the 2 new transactions are gone', await page.evaluate(() => S.transactions.length === 20 && !S.transactions.some(t => /^New [AB]$/.test(t.desc))));
+  // 3) device newer than the backup (created later) → extra warning
+  const later = { ...body, _backup: { ...body._backup, exportedAt: new Date(H.FIXED_TIME.getTime() - 3 * 864e5).toISOString() } };
+  await H.go(page, 'settings'); await page.tap('.settings-row[data-panel="data"]');
+  await importFile(H, page, later, name, false);
+  d = await page.evaluate(() => [...document.querySelectorAll('#confirmMsg .restore-warn')].map(w => w.textContent));
+  H.check('R3P5 backup older than device changes → "changes from … after this backup" warning', d.length === 1 && /after this backup was made/.test(d[0]), JSON.stringify(d));
+  await page.click('#confirmCancel'); await page.waitForTimeout(150);
+  // 4) old-format backup
+  const old = JSON.parse(JSON.stringify(body)); delete old._backup; old.categories.forEach(c => delete c.type); delete old.favorites;
+  await importFile(H, page, old, 'jns-budget-backup-2026-11-01.json', false);
+  d = await page.evaluate(() => ({ msg: document.getElementById('confirmMsg').innerText, warn: document.querySelectorAll('#confirmMsg .restore-warn').length }));
+  H.check('R3P5 old backup → "Unknown date (older backup)", no warning', /Unknown date \(older backup\)/.test(d.msg) && d.warn === 0, JSON.stringify(d));
+  await page.click('#confirmOk'); await page.waitForTimeout(300);
+  const t = await page.evaluate(() => ({ n: S.transactions.length, types: S.categories.map(c => c.name + ':' + c.type), favs: S.favorites }));
+  H.check('R3P5 old backup imports, categories typed by the rules', t.n === 20 && t.types.includes('Salary:income') && t.types.includes('Others:both') && t.types.includes('Savings:expense') && Array.isArray(t.favs), JSON.stringify(t.types));
+  // invalid file
+  await H.go(page, 'settings'); await page.tap('.settings-row[data-panel="data"]');
+  dlg = await importFile(H, page, '{"nope":1}', 'bad.json', false);
+  H.check('R3P5 invalid file → error toast, no dialog', !dlg && await page.evaluate(() => /Invalid backup file/.test(document.getElementById('toast').innerText)));
+  // older destructive confirms keep their red style
+  await page.evaluate(() => clearAllData()); await page.waitForTimeout(150);
+  H.check('R3P5 Clear All confirm still red (danger default)', await page.evaluate(() => document.getElementById('confirmOk').classList.contains('btn-danger-solid')));
+  await page.click('#confirmCancel');
+  H.reportErrors(page, 'R3P5 phone');
+  await ctx.close();
+  // dark screenshot of the warning dialog
+  const dk = await H.newContext('phone', { colorScheme: 'dark' }); const dp = await H.newPage(dk);
+  await dp.evaluate(() => { const b = backupPayload(); S.transactions.push({ id: uid(), type: 'expense', amount: 5, desc: 'x', catId: S.categories[0].id, date: ymd() }); confirmImport(b); }); await dp.waitForTimeout(300);
+  const c = await contrastOf(dp, '.restore-warn');
+  H.check('R3P5 dark: warning text readable', c >= 3, 'contrast ' + c);
+  await H.shot(dp, 'dark-restore-warning');
+  H.reportErrors(dp, 'R3P5 phone dark');
+  await dk.close();
 };
 
 // ───────────── main ─────────────
