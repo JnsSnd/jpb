@@ -89,6 +89,8 @@
         <button class="btn btn-primary btn-sm" id="topbarAddBtn" onclick="openTxModal()">
           <i class="bi bi-plus-lg"></i> Add Transaction
         </button>
+        <!-- Phones: opens the sidebar (Goals, Reports, Settings…); hidden on desktop -->
+        <button class="btn btn-icon topbar-more" id="topbarMoreBtn" onclick="toggleSidebar()" aria-label="More" title="More"><i class="bi bi-three-dots"></i></button>
       </div>
     </header>
 
@@ -649,7 +651,7 @@
   <button class="tab-item" data-tab="transactions" onclick="navigate('transactions')"><i class="bi bi-arrow-left-right"></i><span>Transactions</span></button>
   <div class="tab-add-slot"><button class="tab-add" id="tabAddBtn" onclick="openTxModal()" aria-label="Add transaction"><i class="bi bi-plus-lg"></i></button></div>
   <button class="tab-item" data-tab="calendar" onclick="navigate('calendar')"><i class="bi bi-calendar3"></i><span>Calendar</span></button>
-  <button class="tab-item" data-tab="more" onclick="toggleSidebar()"><i class="bi bi-three-dots"></i><span>More</span></button>
+  <button class="tab-item" data-tab="split" onclick="navigate('split')"><i class="bi bi-pie-chart"></i><span>Budget</span></button>
 </nav>
 
 <!-- ═══ TRANSACTION MODAL ═══ -->

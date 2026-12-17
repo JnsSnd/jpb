@@ -122,10 +122,10 @@ async function diffRatio(a, b) {
   }
   return diff / n;
 }
-async function compareToBaseline(kind, pages, limit = 0.01) {
+async function compareToBaseline(kind, pages, limit = 0.01, base = 'baseline') {
   for (const p of pages) {
-    const r = await diffRatio(path.join(__dirname, 'shots', 'baseline', `${kind}-${p}.png`), path.join(SHOTS, `${kind}-${p}.png`));
-    check(`${kind} ${p} matches baseline (<${(limit * 100).toFixed(1)}% px)`, r < limit, (r * 100).toFixed(3) + '% differ');
+    const r = await diffRatio(path.join(__dirname, 'shots', base, `${kind}-${p}.png`), path.join(SHOTS, `${kind}-${p}.png`));
+    check(`${kind} ${p} matches ${base} (<${(limit * 100).toFixed(1)}% px)`, r < limit, (r * 100).toFixed(3) + '% differ');
   }
 }
 
@@ -236,11 +236,11 @@ ASSERT.phase3 = async H => {
     H.check(`P3 tap "${tab}" tab switches page + active state`, st.page && st.tab && st.n === 1, JSON.stringify(st));
   }
   await H.go(page, 'goals');
-  H.check('P3 More-only page (goals) makes "More" active', await page.evaluate(() => document.querySelector('.tab-item[data-tab="more"]').classList.contains('active')));
+  H.check('P3 More-only page (goals) makes the header "More" active (round 3)', await page.evaluate(() => document.getElementById('topbarMoreBtn').classList.contains('active') && !document.querySelector('.tab-item.active')));
   await page.click('#tabAddBtn'); await H.settle(page, 300);
   H.check('P3 ➕ opens Add Transaction modal', await page.evaluate(() => document.getElementById('txModal').classList.contains('open') && document.getElementById('txModalTitle').textContent === 'Add Transaction'));
   await page.evaluate(() => closeTxModal());
-  await page.click('.tab-item[data-tab="more"]'); await H.settle(page, 350);
+  await page.click('#topbarMoreBtn'); await H.settle(page, 350);
   H.check('P3 More opens the sidebar', await page.evaluate(() => document.getElementById('sidebar').classList.contains('open')));
   await page.evaluate(() => closeSidebar());
   H.check('P3 topbar Add button hidden on phone', await page.evaluate(() => getComputedStyle(document.getElementById('topbarAddBtn')).display === 'none'));
@@ -942,6 +942,38 @@ ASSERT['r3-p2'] = async H => {
   await page.tap('#tabAddBtn'); await typeInto(page, 'txAmount', '1234567.89'); await H.settle(page, 100); await H.shot(page, 'amount-formatted'); await page.evaluate(() => closeTxModal());
   H.reportErrors(page, 'R3P2 phone');
   await ctx.close();
+};
+
+ASSERT['r3-p3'] = async H => {
+  const ctx = await H.newContext('phone');
+  const page = await H.newPage(ctx);
+  const labels = await page.evaluate(() => [...document.querySelectorAll('#tabbar .tab-item span, #tabbar .tab-add')].map(e => e.classList.contains('tab-add') ? '➕' : e.textContent.trim()));
+  H.check('R3P3 tab labels: Dashboard, Transactions, ➕, Calendar, Budget', labels.join(',') === 'Dashboard,Transactions,➕,Calendar,Budget', labels.join(','));
+  H.check('R3P3 no tab-bar button for "more" left', await page.evaluate(() => !document.querySelector('[data-tab="more"]')));
+  await page.tap('.tab-item[data-tab="split"]'); await H.settle(page, 300);
+  const sp = await page.evaluate(() => ({ page: document.getElementById('page-split').classList.contains('active'), tab: document.querySelector('.tab-item[data-tab="split"]').classList.contains('active'), n: document.querySelectorAll('.tab-item.active').length, more: document.getElementById('topbarMoreBtn').classList.contains('active'), title: document.getElementById('topbarTitle').textContent }));
+  H.check('R3P3 Budget tab opens Budget Rule and is the only active tab', sp.page && sp.tab && sp.n === 1 && !sp.more && sp.title === 'Budget Rule', JSON.stringify(sp));
+  const hdr = await page.evaluate(() => { const b = document.getElementById('topbarMoreBtn'), t = document.getElementById('topbarTitle'); const rb = b.getBoundingClientRect(), rt = t.getBoundingClientRect(); return { vis: getComputedStyle(b).display !== 'none' && rb.width > 0, right: Math.round(390 - rb.right), titleLeft: Math.round(rt.left), sameRow: Math.abs((rb.top + rb.bottom) / 2 - (rt.top + rt.bottom) / 2) < 4, size: Math.round(rb.width) + 'x' + Math.round(rb.height), add: getComputedStyle(document.getElementById('topbarAddBtn')).display, burger: getComputedStyle(document.querySelector('.menu-btn')).display, label: b.getAttribute('aria-label') }; });
+  H.check('R3P3 header More visible top-right, title left, Add + burger hidden', hdr.vis && hdr.right <= 20 && hdr.titleLeft <= 20 && hdr.sameRow && hdr.add === 'none' && hdr.burger === 'none' && hdr.label === 'More', JSON.stringify(hdr));
+  await page.tap('#topbarMoreBtn'); await page.waitForTimeout(300);
+  H.check('R3P3 header More opens the sidebar', await page.evaluate(() => document.getElementById('sidebar').classList.contains('open')));
+  await page.click('#sidebar .nav-item:has-text("Budget Goals")'); await H.settle(page, 300);
+  const g = await page.evaluate(() => ({ page: document.getElementById('page-goals').classList.contains('active'), tabs: document.querySelectorAll('.tab-item.active').length, more: document.getElementById('topbarMoreBtn').classList.contains('active'), sb: document.getElementById('sidebar').classList.contains('open') }));
+  H.check('R3P3 Goals from the sidebar: no tab active, More active, sidebar closed', g.page && g.tabs === 0 && g.more && !g.sb, JSON.stringify(g));
+  for (const p of ['reports', 'settings']) { await H.go(page, p); H.check(`R3P3 ${p}: More active, no tab`, await page.evaluate(() => document.getElementById('topbarMoreBtn').classList.contains('active') && document.querySelectorAll('.tab-item.active').length === 0)); }
+  await H.shot(page, 'header-more-active');
+  for (const p of ['dashboard', 'transactions', 'calendar']) { await H.go(page, p); H.check(`R3P3 ${p}: its tab active, More not active`, await page.evaluate(p => document.querySelector(`.tab-item[data-tab="${p}"]`).classList.contains('active') && !document.getElementById('topbarMoreBtn').classList.contains('active'), p)); }
+  const trunc = await page.evaluate(() => [...document.querySelectorAll('#tabbar .tab-item span')].map(s => ({ t: s.textContent, sw: s.scrollWidth, cw: s.clientWidth, w: Math.round(s.getBoundingClientRect().width), tab: Math.round(s.parentElement.getBoundingClientRect().width) })));
+  H.check('R3P3 no tab label truncated', trunc.every(x => x.sw <= x.cw && x.w <= x.tab), trunc.map(x => `${x.t}:${x.sw}/${x.cw}`).join(' '));
+  await H.shot(page, 'tabbar-budget');
+  // dark contrast of the active header button
+  H.reportErrors(page, 'R3P3 phone');
+  await ctx.close();
+  const dctx = await H.newContext('desktop'); const dp = await H.newPage(dctx);
+  H.check('R3P3 desktop: header More hidden, tab bar hidden, Add visible', await dp.evaluate(() => getComputedStyle(document.getElementById('topbarMoreBtn')).display === 'none' && getComputedStyle(document.getElementById('tabbar')).display === 'none' && getComputedStyle(document.getElementById('topbarAddBtn')).display !== 'none'));
+  H.reportErrors(dp, 'R3P3 desktop');
+  await dctx.close();
+  await H.compareToBaseline('desktop', ['dashboard', 'transactions', 'calendar', 'split', 'goals', 'reports'], 0.01, 'r3-baseline');
 };
 
 // ───────────── main ─────────────

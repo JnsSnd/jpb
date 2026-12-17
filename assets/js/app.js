@@ -716,9 +716,10 @@ function navigate(page){
   document.getElementById('page-'+page).classList.add('active');
   document.querySelectorAll('.nav-item').forEach(n=>{if(n.getAttribute('onclick')?.includes("'"+page+"'"))n.classList.add('active')});
   document.getElementById('topbarTitle').textContent=PAGE_TITLES[page]||page;
-  // Bottom tab bar (phones): pages that only live in the sidebar light up "More"
-  const tabKey=['dashboard','transactions','calendar'].includes(page)?page:'more';
+  // Bottom tab bar (phones): pages without a tab (goals, reports, settings) light up the header More button instead
+  const tabKey=['dashboard','transactions','calendar','split'].includes(page)?page:null;
   document.querySelectorAll('.tab-item').forEach(t=>t.classList.toggle('active',t.dataset.tab===tabKey));
+  document.getElementById('topbarMoreBtn')?.classList.toggle('active',!tabKey);
   closeSidebar();
   if(page==='dashboard'){initDashFilters();renderDashboard();}
   if(page==='transactions'){fillTxFilters();renderTransactions();}

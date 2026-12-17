@@ -263,3 +263,10 @@ Plus `tools/shots/baseline/` (16 PNGs) and `tools/shots/final/` (37 PNGs). Untou
 - **Live formatting:** one delegated `input` listener on `input[data-money]` keeps the caret after the same significant char. Backspace/Delete over a group separator removes the neighbouring digit. A delegated `focusout` drops a trailing decimal separator.
 - **Wired:** saveTx (+ Wants warning, Save & add another), edit prefill, applyFavorite, goal/needs/wants open and save. Needs/Wants now reject 0 like the other forms ("Fill all fields"). Stored values stay numbers. The favorite chip label shows 2 decimals when there are cents.
 - **Tests:** `--phase r3-p2` → **203/203**; `offline-test.js` 13/13. The old P5 edit-prefill expectation changed from `2500` to `2,500` (intended by this phase).
+
+## Phase 3: Budget tab + header More: PASS
+- **Tab bar:** the 5th slot is now `data-tab="split"` (`bi-pie-chart`, "Budget", `navigate('split')`). The `data-tab="more"` button is gone and nothing references it any more.
+- **Header:** `#topbarMoreBtn` (`btn btn-icon topbar-more`, `bi-three-dots`, `aria-label="More"`, `toggleSidebar()`) sits in `.topbar-actions`. It shows only at ≤640px (36×36 px), so the phone header is title left, More right. The burger and the topbar Add stay hidden on phones.
+- **navigate():** dashboard, transactions, calendar and split highlight their tab. Goals, reports and settings highlight no tab and give More an `.active` accent state.
+- **Desktop:** More is hidden. Desktop pages match `r3-baseline` (<1% px: dashboard, transactions, calendar, split, goals, reports).
+- **Tests:** `--phase r3-p3` → **224/224**. The two old P3 checks that used the tab-bar "More" now use the header button (intended change). `compareToBaseline()` got an optional `base` folder argument.
