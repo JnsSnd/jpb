@@ -116,6 +116,69 @@ function esc(s){return String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&l
 // Local calendar date as YYYY-MM-DD (toISOString() is UTC and gives yesterday before 8am in PH)
 function ymd(d){d=d||getNow();return d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0')+'-'+String(d.getDate()).padStart(2,'0')}
 
+// ── Money inputs (<input data-money>): typed as text, shown as 12,345,678.90 (or 12.345.678,90 for 'de') ──
+// Display/input only: stored amounts stay plain numbers.
+const AMOUNT_MAX_INT_DIGITS=9; // max 999,999,999.99
+function amtSeps(){return S.currency&&S.currency.format==='de'?{g:'.',d:','}:{g:',',d:'.'};}
+// Keep digits + ONE decimal separator (max 2 decimals), strip leading zeros, cap the integer part, group thousands
+function formatAmountInput(str){
+  const{g,d}=amtSeps();
+  let int='',dec='',dot=false;
+  for(const ch of String(str??'')){
+    if(ch>='0'&&ch<='9'){if(dot){if(dec.length<2)dec+=ch;}else int+=ch;}
+    else if(ch===d&&!dot)dot=true;
+  }
+  int=int.replace(/^0+(?=\d)/,'').slice(0,AMOUNT_MAX_INT_DIGITS);
+  if(!int&&!dot)return'';
+  if(!int)int='0'; // a leading separator becomes "0."
+  return int.replace(/\B(?=(\d{3})+(?!\d))/g,g)+(dot?d+dec:'');
+}
+// Formatted (or plain) text → Number, or NaN when empty/invalid
+function parseAmount(str){
+  if(typeof str==='number')return str;
+  const{g,d}=amtSeps();
+  let s=String(str??'').trim().split(g).join('');
+  if(d!=='.')s=s.replace(d,'.');
+  if(!s||s==='.'||!/^\d*\.?\d*$/.test(s))return NaN;
+  return Number(s);
+}
+// Fill a money input from a stored number (2 decimals only when there are cents)
+function setAmountInput(el,n){
+  if(typeof el==='string')el=document.getElementById(el);if(!el)return;
+  const v=(n===null||n===undefined||n===''||isNaN(Number(n)))?'':Number(n);
+  const txt=v===''?'':(Number.isInteger(v)?String(v):v.toFixed(2)).replace('.',amtSeps().d);
+  el.value=formatAmountInput(txt);el._amtPrev=el.value;
+}
+// One delegated listener formats live while typing and keeps the caret after the same digit
+(function initAmountInputs(){
+  const isMoney=el=>el&&el.matches&&el.matches('input[data-money]');
+  document.addEventListener('input',e=>{
+    const el=e.target;if(!isMoney(el))return;
+    const{g,d}=amtSeps();
+    let raw=el.value,caret=el.selectionStart==null?raw.length:el.selectionStart;
+    const prev=el._amtPrev||'';
+    // Backspace/delete over a separator removes the digit next to it instead (the separator would just come back)
+    if(prev.length-raw.length===1){
+      if(e.inputType==='deleteContentBackward'&&prev[caret]===g&&caret>0){raw=raw.slice(0,caret-1)+raw.slice(caret);caret--;}
+      else if(e.inputType==='deleteContentForward'&&prev[caret]===g){raw=raw.slice(0,caret)+raw.slice(caret+1);}
+    }
+    // 'de' format: a "." typed from the keypad means the decimal comma
+    if(d===','&&e.inputType==='insertText'&&e.data==='.'&&raw[caret-1]==='.'&&!raw.includes(','))raw=raw.slice(0,caret-1)+','+raw.slice(caret);
+    const out=formatAmountInput(raw);
+    const isSig=ch=>(ch>='0'&&ch<='9')||ch===d;
+    const k=[...formatAmountInput(raw.slice(0,caret))].filter(isSig).length; // significant chars before the caret
+    let pos=0,seen=0;
+    if(k>0){for(let i=0;i<out.length;i++){if(isSig(out[i])&&++seen===k){pos=i+1;break;}}if(seen<k)pos=out.length;}
+    el.value=out;el._amtPrev=out;
+    try{el.setSelectionRange(pos,pos);}catch(err){}
+  });
+  document.addEventListener('focusout',e=>{
+    const el=e.target;if(!isMoney(el))return;
+    const d=amtSeps().d;
+    if(el.value.endsWith(d)){el.value=el.value.slice(0,-1);el._amtPrev=el.value;}
+  });
+})();
+
 // toast(msg, type) still works as before; opts = {actionLabel, onAction, duration} adds e.g. an Undo button
 let _toastTimer=null;
 function toast(msg,type='info',opts={}){
@@ -822,7 +885,7 @@ function openTxModal(id){
   const type=tx?.type||'expense';
   document.getElementById('txModalTitle').textContent=id?'Edit Transaction':'Add Transaction';
   document.getElementById('txType').value=type;
-  document.getElementById('txAmount').value=tx?.amount||'';
+  setAmountInput('txAmount',tx?tx.amount:'');
   document.getElementById('txDesc').value=tx?.desc||'';
   document.getElementById('txDate').value=tx?.date||ymd();
   document.getElementById('txAmountCur').textContent=S.currency?.symbol||'₱';
@@ -935,7 +998,7 @@ let _pendingTxData=null;
 function saveTx(addAnother){
   addAnother=addAnother===true&&!editTxId;
   const type=document.getElementById('txType').value;
-  const amount=parseFloat(document.getElementById('txAmount').value);
+  const amount=parseAmount(document.getElementById('txAmount').value);
   const catId=document.getElementById('txCat').value;
   const date=document.getElementById('txDate').value;
   // Only amount and date are required; an empty description becomes the category name
@@ -983,7 +1046,7 @@ function commitSaveTx(data){
   persist();
   if(addAnother&&!editTxId){
     // Keep the modal open: clear amount + description, keep type, category and date
-    document.getElementById('txAmount').value='';
+    setAmountInput('txAmount','');
     document.getElementById('txDesc').value='';
     document.getElementById('txSaveFav').checked=false;
     renderFavRow(true);
@@ -993,7 +1056,7 @@ function commitSaveTx(data){
 }
 
 // ── Favorites (one-tap presets) ──
-function favAmountLabel(f){return(S.currency?.symbol||'₱')+Number(f.amount).toLocaleString(S.currency?.format==='de'?'de-DE':'en-US',{maximumFractionDigits:2})}
+function favAmountLabel(f){return(S.currency?.symbol||'₱')+Number(f.amount).toLocaleString(S.currency?.format==='de'?'de-DE':'en-US',{minimumFractionDigits:Number.isInteger(Number(f.amount))?0:2,maximumFractionDigits:2})}
 function renderFavRow(show){
   const el=document.getElementById('txFavRow');if(!el)return;
   const favs=S.favorites||[];
@@ -1010,7 +1073,7 @@ function applyFavorite(id){
   document.getElementById('txType').value=f.type;
   syncTxTypeToggle(f.type);
   populateTxCatSelect(f.type,f.catId);
-  document.getElementById('txAmount').value=f.amount;
+  setAmountInput('txAmount',f.amount);
   document.getElementById('txDesc').value=f.desc; // date stays as is (today by default)
   document.getElementById('txSaveFav').checked=false;
   document.querySelectorAll('#txFavRow .fav-chip').forEach(c=>c.classList.toggle('selected',c.dataset.fav===id));
@@ -1526,13 +1589,13 @@ function openGoalModal(id){
   document.getElementById('goalModalTitle').textContent=id?'Edit Goal':'Add Budget Goal';
   const sel=document.getElementById('goalCat');
   sel.innerHTML=sortedCats().map(c=>`<option value="${c.id}" ${g?.catId===c.id?'selected':''}>${c.name}</option>`).join('');
-  document.getElementById('goalAmount').value=g?.limit||'';
+  setAmountInput('goalAmount',g?g.limit:'');
   document.getElementById('goalModal').classList.add('open');
 }
 function closeGoalModal(){document.getElementById('goalModal').classList.remove('open')}
 function saveGoal(){
   const catId=document.getElementById('goalCat').value;
-  const limit=parseFloat(document.getElementById('goalAmount').value);
+  const limit=parseAmount(document.getElementById('goalAmount').value);
   if(!limit||isNaN(limit)){toast('Enter a valid amount','error');return;}
   if(editGoalId){
     const i=S.goals.findIndex(g=>g.id===editGoalId);
@@ -1934,7 +1997,7 @@ function openNeedsModal(id){
   const item=id?S.needsItems.find(n=>n.id===id):null;
   document.getElementById('needsModalTitle').textContent=id?'Edit Needs Item':'Add Needs Item';
   document.getElementById('needsName').value=item?.name||'';
-  document.getElementById('needsAmount').value=item?.amount||'';
+  setAmountInput('needsAmount',item?item.amount:'');
   const sel=document.getElementById('needsCat');
   sel.innerHTML='<option value="">— No Category —</option>'+sortedCats().map(c=>`<option value="${c.id}" ${item?.catId===c.id?'selected':''}>${c.name}</option>`).join('');
   document.getElementById('needsModal').classList.add('open');
@@ -1942,9 +2005,9 @@ function openNeedsModal(id){
 function closeNeedsModal(){document.getElementById('needsModal').classList.remove('open')}
 function saveNeedsItem(){
   const name=document.getElementById('needsName').value.trim();
-  const amount=parseFloat(document.getElementById('needsAmount').value);
+  const amount=parseAmount(document.getElementById('needsAmount').value);
   const catId=document.getElementById('needsCat').value;
-  if(!name||isNaN(amount)){toast('Fill all fields','error');return;}
+  if(!name||!amount||isNaN(amount)){toast('Fill all fields','error');return;}
   if(editNeedsId){const i=S.needsItems.findIndex(n=>n.id===editNeedsId);S.needsItems[i]={...S.needsItems[i],name,amount,catId};}
   else S.needsItems.push({id:uid(),name,amount,catId,active:true});
   persist();closeNeedsModal();renderNeedsList();toast('Saved','success');
@@ -1986,7 +2049,7 @@ function openWantsModal(id){
   const item=id?S.wantsItems.find(w=>w.id===id):null;
   document.getElementById('wantsModalTitle').textContent=id?'Edit Wants Item':'Add Wants Item';
   document.getElementById('wantsName').value=item?.name||'';
-  document.getElementById('wantsAmount').value=item?.amount||'';
+  setAmountInput('wantsAmount',item?item.amount:'');
   const sel=document.getElementById('wantsCat');
   sel.innerHTML='<option value="">— No Category —</option>'+sortedCats().map(c=>`<option value="${c.id}" ${item?.catId===c.id?'selected':''}>${c.name}</option>`).join('');
   document.getElementById('wantsModal').classList.add('open');
@@ -1994,9 +2057,9 @@ function openWantsModal(id){
 function closeWantsModal(){document.getElementById('wantsModal').classList.remove('open')}
 function saveWantsItem(){
   const name=document.getElementById('wantsName').value.trim();
-  const amount=parseFloat(document.getElementById('wantsAmount').value);
+  const amount=parseAmount(document.getElementById('wantsAmount').value);
   const catId=document.getElementById('wantsCat').value;
-  if(!name||isNaN(amount)){toast('Fill all fields','error');return;}
+  if(!name||!amount||isNaN(amount)){toast('Fill all fields','error');return;}
   if(editWantsId){const i=S.wantsItems.findIndex(w=>w.id===editWantsId);S.wantsItems[i]={...S.wantsItems[i],name,amount,catId};}
   else S.wantsItems.push({id:uid(),name,amount,catId,active:true});
   persist();closeWantsModal();renderWantsList();toast('Saved','success');

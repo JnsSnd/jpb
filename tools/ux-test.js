@@ -347,7 +347,7 @@ ASSERT.phase5 = async H => {
   const inc = await page.evaluate(() => S.transactions.find(t => t.desc === 'Freelance logo design'));
   await page.evaluate(id => openTxModal(id), inc.id);
   const ed = await page.evaluate(() => ({ seg: document.querySelector('#txTypeToggle .seg.active').dataset.type, chip: document.querySelector('#txCatChips .cat-chip.selected')?.dataset.cat, date: document.getElementById('txDate').value, yest: document.getElementById('txDateYesterday').classList.contains('active'), another: getComputedStyle(document.getElementById('txSaveAnother')).display, amt: document.getElementById('txAmount').value, focus: document.activeElement.id }));
-  H.check('P5 edit pre-fills Income toggle, Salary chip, date + Yesterday chip', ed.seg === 'income' && ed.chip === inc.catId && ed.date === inc.date && ed.yest && ed.amt === '2500', JSON.stringify(ed));
+  H.check('P5 edit pre-fills Income toggle, Salary chip, date + Yesterday chip', ed.seg === 'income' && ed.chip === inc.catId && ed.date === inc.date && ed.yest && ed.amt === '2,500', JSON.stringify(ed));
   H.check('P5 edit hides "Save & add another" and does not pop the keyboard', ed.another === 'none' && ed.focus !== 'txAmount', JSON.stringify(ed));
   await page.tap('#txSaveBtn'); await H.settle(page, 200);
   H.check('P5 saving an edit keeps the count and updates in place', await page.evaluate(n => S.transactions.length === n, n0 + 3));
@@ -837,6 +837,110 @@ ASSERT['r3-p1'] = async H => {
   const it = await page.evaluate(() => S.categories.map(c => c.name + ':' + c.type));
   H.check('R3P1 import without types → typed by the rules (case-insensitive)', it.includes('Salary:income') && it.includes('SALARY:income') && it.includes('Others:both') && it.includes('Food & Dining:expense') && it.every(s => /:(income|expense|both)$/.test(s)), it.join(', '));
   H.reportErrors(page, 'R3P1 phone');
+  await ctx.close();
+};
+
+const amtState = (page, id = 'txAmount') => page.evaluate(id => { const e = document.getElementById(id); return { v: e.value, c: e.selectionStart }; }, id);
+// Large test amounts exceed the Wants budget: accept the warning when it shows
+async function proceedIfWarned(page) { await page.waitForTimeout(150); if (await page.evaluate(() => document.getElementById('warnBudgetModal').classList.contains('open'))) { await page.click('#warnBudgetModal button:has-text("Proceed")'); await page.waitForTimeout(200); } }
+async function typeInto(page, id, text, clear = true) {
+  if (clear) await page.evaluate(id => { const e = document.getElementById(id); e.focus(); setAmountInput(e, ''); }, id);
+  await page.locator('#' + id).pressSequentially(text);
+}
+ASSERT['r3-p2'] = async H => {
+  const ctx = await H.newContext('phone');
+  const page = await H.newPage(ctx);
+  await noWarnRule(page);
+  const attrs = await page.evaluate(() => ['txAmount', 'goalAmount', 'needsAmount', 'wantsAmount'].map(id => { const e = document.getElementById(id); return id + ':' + e.type + '/' + e.inputMode + '/' + e.autocomplete; }));
+  H.check('R3P2 money inputs are type=text inputmode=decimal autocomplete=off', attrs.every(a => a.endsWith(':text/decimal/off')), attrs.join(' '));
+  const nonMoney = await page.evaluate(() => { navigate('settings'); return ['brNeeds', 'brWants', 'brSavings', 'cutoffDayInput', 'periodStart'].map(id => document.getElementById(id)?.type); });
+  H.check('R3P2 budget-rule %, cutoff day, period start stay type=number', nonMoney.every(t => t === 'number'), nonMoney.join(','));
+  await H.go(page, 'dashboard');
+  await page.tap('#tabAddBtn');
+  await typeInto(page, 'txAmount', '1234567.891');
+  let st = await amtState(page);
+  H.check('R3P2 typing 1234567.891 shows 1,234,567.89', st.v === '1,234,567.89', st.v);
+  // caret in the middle
+  await typeInto(page, 'txAmount', '1234');
+  await page.evaluate(() => document.getElementById('txAmount').setSelectionRange(1, 1));
+  await page.keyboard.type('5'); st = await amtState(page);
+  H.check('R3P2 insert mid-number keeps caret after the new digit (1|,234 + 5 → 15|,234)', st.v === '15,234' && st.c === 2, JSON.stringify(st));
+  await page.evaluate(() => document.getElementById('txAmount').setSelectionRange(4, 4)); // 15,2|34
+  await page.keyboard.type('9'); st = await amtState(page);
+  H.check('R3P2 insert after a comma group (15,2|34 + 9 → 152,9|34)', st.v === '152,934' && st.v[st.c - 1] === '9' && st.c === 5, JSON.stringify(st));
+  // backspace over a comma deletes the digit before it
+  await typeInto(page, 'txAmount', '1234');
+  await page.evaluate(() => document.getElementById('txAmount').setSelectionRange(2, 2)); // 1,|234
+  await page.keyboard.press('Backspace'); st = await amtState(page);
+  H.check('R3P2 backspace over the comma removes the digit before it (1,|234 → |234)', st.v === '234' && st.c === 0, JSON.stringify(st));
+  await typeInto(page, 'txAmount', 'abc-'); st = await amtState(page);
+  H.check('R3P2 typing abc- changes nothing (empty stays empty)', st.v === '', JSON.stringify(st));
+  await typeInto(page, 'txAmount', '12'); await page.keyboard.type('abc-'); st = await amtState(page);
+  H.check('R3P2 typing abc- after 12 keeps 12', st.v === '12' && st.c === 2, JSON.stringify(st));
+  await page.evaluate(() => { const e = document.getElementById('txAmount'); setAmountInput(e, ''); e.focus(); });
+  await page.keyboard.insertText('₱12,345.678abc'); st = await amtState(page);
+  H.check('R3P2 paste ₱12,345.678abc → 12,345.67', st.v === '12,345.67', st.v);
+  await typeInto(page, 'txAmount', '.'); st = await amtState(page);
+  H.check('R3P2 leading "." becomes "0."', st.v === '0.' && st.c === 2, JSON.stringify(st));
+  await page.keyboard.type('5'); st = await amtState(page);
+  H.check('R3P2 then typing 5 → 0.5', st.v === '0.5', st.v);
+  await typeInto(page, 'txAmount', '0007'); st = await amtState(page);
+  H.check('R3P2 leading zeros stripped (0007 → 7)', st.v === '7', st.v);
+  await typeInto(page, 'txAmount', '9999999999.99'); st = await amtState(page);
+  H.check('R3P2 integer part capped at 9 digits', st.v === '999,999,999.99', st.v);
+  await typeInto(page, 'txAmount', '12.'); await page.evaluate(() => document.getElementById('txDesc').focus()); st = await amtState(page);
+  H.check('R3P2 blur removes a trailing "."', st.v === '12', st.v);
+  // validation
+  const n0 = await page.evaluate(() => S.transactions.length);
+  for (const bad of ['', '0']) {
+    await page.evaluate(v => setAmountInput('txAmount', v === '' ? '' : 0), bad); await page.tap('#txSaveBtn'); await page.waitForTimeout(150);
+    H.check(`R3P2 amount "${bad}" is rejected`, await page.evaluate(n => S.transactions.length === n && document.getElementById('txModal').classList.contains('open'), n0));
+  }
+  // save → number
+  await typeInto(page, 'txAmount', '1234567.89'); await page.fill('#txDesc', 'Big one'); await page.tap('#txSaveBtn'); await proceedIfWarned(page);
+  const saved = await page.evaluate(() => S.transactions[S.transactions.length - 1]);
+  H.check('R3P2 save stores amount === 1234567.89 (number)', saved.amount === 1234567.89 && typeof saved.amount === 'number' && saved.desc === 'Big one', JSON.stringify(saved));
+  H.check('R3P2 stored JSON has a plain number', await page.evaluate(() => JSON.parse(localStorage.getItem('jns_tx')).some(t => t.amount === 1234567.89)));
+  await page.evaluate(id => openTxModal(id), saved.id); st = await amtState(page);
+  H.check('R3P2 edit prefills 1,234,567.89', st.v === '1,234,567.89', st.v);
+  await page.evaluate(() => closeTxModal());
+  // Save & add another resets to empty
+  await page.tap('#tabAddBtn'); await typeInto(page, 'txAmount', '2500'); await page.tap('#txSaveAnother'); await proceedIfWarned(page);
+  const aa = await page.evaluate(() => ({ last: S.transactions[S.transactions.length - 1].amount, v: document.getElementById('txAmount').value }));
+  H.check('R3P2 Save & add another saves 2500 and clears the field', aa.last === 2500 && aa.v === '', JSON.stringify(aa));
+  await page.evaluate(() => closeTxModal());
+  // favorite fills a formatted value; favorite stores a number
+  await page.evaluate(() => { S.favorites = [{ id: 'fz', desc: 'Rent', amount: 15000.5, catId: S.categories[0].id, type: 'expense' }]; persist(); });
+  await page.tap('#tabAddBtn'); await page.tap('#txFavRow .fav-chip >> nth=0'); st = await amtState(page);
+  H.check('R3P2 favorite fills 15,000.50', st.v === '15,000.50', st.v);
+  await typeInto(page, 'txAmount', '1999.5'); await page.tap('label.fav-toggle'); await page.tap('#txSaveBtn'); await proceedIfWarned(page);
+  const fav = await page.evaluate(() => S.favorites[0]);
+  H.check('R3P2 favorite update stores a number (1999.5)', fav.amount === 1999.5, JSON.stringify(fav));
+  // goal / needs / wants
+  const gnw = await page.evaluate(async () => {
+    const type = (id, s) => { const e = document.getElementById(id); setAmountInput(e, ''); e.focus(); for (const ch of s) { const p = e.selectionStart; e.value = e.value.slice(0, p) + ch + e.value.slice(p); e.setSelectionRange(p + 1, p + 1); e.dispatchEvent(new InputEvent('input', { bubbles: true, inputType: 'insertText', data: ch })); } return e.value; };
+    const out = {};
+    openGoalModal(); out.goalShown = type('goalAmount', '25000.50'); saveGoal(); out.goal = S.goals[S.goals.length - 1].limit;
+    openNeedsModal(); document.getElementById('needsName').value = 'Rent'; out.needsShown = type('needsAmount', '25000.50'); saveNeedsItem(); out.needs = S.needsItems[S.needsItems.length - 1].amount;
+    openWantsModal(); document.getElementById('wantsName').value = 'Games'; out.wantsShown = type('wantsAmount', '25000.50'); saveWantsItem(); out.wants = S.wantsItems[S.wantsItems.length - 1].amount;
+    openNeedsModal(S.needsItems[S.needsItems.length - 1].id); out.needsEdit = document.getElementById('needsAmount').value; closeNeedsModal();
+    openGoalModal(S.goals[S.goals.length - 1].id); out.goalEdit = document.getElementById('goalAmount').value; closeGoalModal();
+    const nn = S.needsItems.length; openNeedsModal(); document.getElementById('needsName').value = 'Zero'; setAmountInput('needsAmount', 0); saveNeedsItem(); out.zeroRejected = S.needsItems.length === nn; closeNeedsModal();
+    return out;
+  });
+  H.check('R3P2 goal/needs/wants show 25,000.50 and store 25000.5', gnw.goalShown === '25,000.50' && gnw.needsShown === '25,000.50' && gnw.wantsShown === '25,000.50' && gnw.goal === 25000.5 && gnw.needs === 25000.5 && gnw.wants === 25000.5, JSON.stringify(gnw));
+  H.check('R3P2 needs/goal edit prefill formatted; 0 rejected', gnw.needsEdit === '25,000.50' && gnw.goalEdit === '25,000.50' && gnw.zeroRejected, JSON.stringify(gnw));
+  // de format
+  await page.evaluate(() => { S.currency.format = 'de'; persist(); });
+  await page.tap('#tabAddBtn'); await typeInto(page, 'txAmount', '1234,5'); st = await amtState(page);
+  H.check('R3P2 de: typing 1234,5 shows 1.234,5', st.v === '1.234,5', st.v);
+  await typeInto(page, 'txAmount', '12.5'); st = await amtState(page);
+  H.check('R3P2 de: a "." typed from the keypad becomes the decimal comma', st.v === '12,5', st.v);
+  await typeInto(page, 'txAmount', '1234567,89'); await page.tap('#txSaveBtn'); await proceedIfWarned(page);
+  H.check('R3P2 de: saves 1234567.89', await page.evaluate(() => S.transactions[S.transactions.length - 1].amount === 1234567.89));
+  await page.evaluate(() => { S.currency.format = 'en'; persist(); });
+  await page.tap('#tabAddBtn'); await typeInto(page, 'txAmount', '1234567.89'); await H.settle(page, 100); await H.shot(page, 'amount-formatted'); await page.evaluate(() => closeTxModal());
+  H.reportErrors(page, 'R3P2 phone');
   await ctx.close();
 };
 
